@@ -43,7 +43,8 @@ static struct {
     char track[PATH_MAXLEN]; double pos;
     int bt_on, bt_volume; char bt_mac[18], bt_name[64];   // Bluetooth output; volume is per output
     int autooff_idx;                                     // index into autooff_min
-} cfg = { 25, 100, 120, 2, 0, 0, 0, ROT_PORTRAIT, 0, 1, MUSIC_ROOT, "", 0, "", 0, 0, 60, "", "", 1 };
+    int shuffle;
+} cfg = { 25, 100, 120, 2, 0, 0, 0, ROT_PORTRAIT, 0, 1, MUSIC_ROOT, "", 0, "", 0, 0, 60, "", "", 1, 0 };
 
 static const int timeouts[] = { 15, 30, 60, 120, 300, 0 };
 static const char *timeout_names[] = { "15 s", "30 s", "1 мин", "2 мин", "5 мин", "Никогда" };
@@ -62,9 +63,9 @@ static void save_state(void) {
     if (st.has_queue) { snprintf(cfg.track, sizeof cfg.track, "%s", st.path); cfg.pos = st.pos; }
     char tmp[] = STATE_FILE ".tmp";
     FILE *f = fopen(tmp, "w"); if (!f) return;
-    fprintf(f, "volume=%d\nmax_volume=%d\nbrightness=%d\ntimeout=%d\nfilter=%d\nresume_play=%d\nauto_rotate=%d\norientation=%d\ntext_size=%d\nvol_step=%d\nbrowse=%s\nqueue_root=%s\nqueue_recursive=%d\ntrack=%s\npos=%.1f\nbt_on=%d\nbt_volume=%d\nbt_mac=%s\nbt_name=%s\nauto_off=%d\n",
+    fprintf(f, "volume=%d\nmax_volume=%d\nbrightness=%d\ntimeout=%d\nfilter=%d\nresume_play=%d\nauto_rotate=%d\norientation=%d\ntext_size=%d\nvol_step=%d\nbrowse=%s\nqueue_root=%s\nqueue_recursive=%d\ntrack=%s\npos=%.1f\nbt_on=%d\nbt_volume=%d\nbt_mac=%s\nbt_name=%s\nauto_off=%d\nshuffle=%d\n",
             cfg.volume, cfg.max_volume, cfg.brightness, cfg.timeout_idx, cfg.filter, cfg.resume_play, cfg.auto_rotate, cfg.orientation, cfg.text_size, cfg.vol_step, cfg.browse,
-            cfg.queue_root, cfg.queue_recursive, cfg.track, cfg.pos, cfg.bt_on, cfg.bt_volume, cfg.bt_mac, cfg.bt_name, cfg.autooff_idx);
+            cfg.queue_root, cfg.queue_recursive, cfg.track, cfg.pos, cfg.bt_on, cfg.bt_volume, cfg.bt_mac, cfg.bt_name, cfg.autooff_idx, cfg.shuffle);
     fclose(f); rename(tmp, STATE_FILE);
 }
 
@@ -94,6 +95,7 @@ static void load_state(void) {
         else if (!strcmp(line, "bt_mac")) snprintf(cfg.bt_mac, sizeof cfg.bt_mac, "%s", v);
         else if (!strcmp(line, "bt_name")) snprintf(cfg.bt_name, sizeof cfg.bt_name, "%s", v);
         else if (!strcmp(line, "auto_off")) cfg.autooff_idx = atoi(v);
+        else if (!strcmp(line, "shuffle")) cfg.shuffle = atoi(v) != 0;
     }
     fclose(f);
     if (cfg.max_volume < 10 || cfg.max_volume > 100) cfg.max_volume = 100;
@@ -166,11 +168,13 @@ static int start_queue(const char *root_in, int recursive, const char *track, do
     char root[PATH_MAXLEN]; snprintf(root, sizeof root, "%s", root_in);  // root_in may alias cfg.queue_root
     strvec_t s = { 0 }; collect(root, recursive, &s, 0);
     if (!s.n) { free(s.v); return -1; }
-    int idx = 0;
-    if (track) for (int i = 0; i < s.n; i++) if (!strcmp(s.v[i], track)) { idx = i; break; }
-    if (track && strcmp(s.v[idx], track)) pos = 0;
+    int idx = track ? 0 : -1;
+    if (track) {
+        for (int i = 0; i < s.n; i++) if (!strcmp(s.v[i], track)) { idx = i; break; }
+        if (strcmp(s.v[idx], track)) pos = 0;
+    }
     snprintf(cfg.queue_root, sizeof cfg.queue_root, "%s", root); cfg.queue_recursive = recursive;
-    audio_set_queue(s.v, s.n, idx, pos, autoplay);  // the engine now owns s.v and its strings
+    audio_set_queue(s.v, s.n, idx, pos, autoplay);
     return 0;
 }
 
@@ -191,9 +195,9 @@ static char pending_select[18];                    // use this device once pairi
 
 typedef struct { int x, y, w, h, id, arg; } button_t;
 static button_t buttons[128]; static int nbuttons;
-enum { B_NONE, B_BACK_DIR, B_PLAY_ALL, B_ENTRY, B_TAB, B_PLAYPAUSE, B_NEXT, B_PREV,
-       B_SEEK, B_SET_DEC, B_SET_INC, B_SET_CYCLE, B_STOCK, B_POWEROFF, B_USB_STORAGE, B_USB_CHARGE, B_USB_DONE, B_USB_DAC, B_USB_DAC_DONE,
-       B_BT_BACK, B_BT_POWER, B_BT_DEV, B_BT_FORGET, B_BT_SCAN, B_BT_FOUND, B_ADB };
+enum { B_NONE, B_BACK_DIR, B_PLAY_ALL, B_SHUFFLE_ALL, B_ENTRY, B_TAB, B_PLAYPAUSE, B_NEXT, B_PREV,
+       B_SEEK, B_SET_DEC, B_SET_INC, B_SET_CYCLE, B_STOCK, B_POWEROFF, B_REBOOT, B_USB_STORAGE, B_USB_CHARGE, B_USB_DONE, B_USB_DAC, B_USB_DAC_DONE,
+       B_BT_BACK, B_BT_POWER, B_BT_DEV, B_BT_FORGET, B_BT_SCAN, B_BT_FOUND, B_ADB, B_SHUFFLE };
 enum { S_BT, S_TEXTSIZE, S_BRIGHT, S_TIMEOUT, S_AUTOOFF, S_AUTOROT, S_ORIENT, S_MAXVOL, S_VOLSTEP, S_FILTER, S_RESUME };
 
 static long now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000L + t.tv_nsec / 1000000; }
@@ -235,6 +239,21 @@ static void draw_skip_icon(int cx, int cy, int s, int dir, uint32_t c) {
 }
 // Folder icon, s = width.
 static void draw_folder_icon(int x, int y, int s, uint32_t c) { gfx_rrect(x, y, s * 2 / 5, s / 4, 3, c); gfx_rrect(x, y + s / 8, s, s * 5 / 8, 4, c); }
+// shuffle icon, s = width.
+static void draw_shuffle_icon(int cx, int cy, int s, uint32_t c) {
+    int hw = s / 2, hh = s * 3 / 10;
+    int x0 = cx - hw, x1 = cx + hw - 3;
+    int y0 = cy - hh, y1 = cy + hh;
+    for (int i = 0; i <= x1 - x0; i++) {
+        int px = x0 + i;
+        int py1 = y0 + (y1 - y0) * i / (x1 - x0);
+        int py2 = y1 - (y1 - y0) * i / (x1 - x0);
+        gfx_rect(px, py1 - 1, 2, 2, c);
+        gfx_rect(px, py2 - 1, 2, 2, c);
+    }
+    gfx_tri(x1 - 2, y0 - 4, x1 + 4, y0, x1 - 2, y0 + 4, c);
+    gfx_tri(x1 - 2, y1 - 4, x1 + 4, y1, x1 - 2, y1 + 4, c);
+}
 // Top y that vertically centers a line of text of this size on cy.
 static int vc(int px, int cy) { return cy - T(px) * 29 / 50; }
 static void text_vc(int font, int px, int x, int cy, int maxw, uint32_t c, const char *s) { gfx_text(font, px, x, vc(px, cy), maxw, c, s); }
@@ -333,7 +352,7 @@ static void finish_scroll(int page, int top, int view) {
 static int *row_top, row_cache_n = -1, row_cache_w, row_cache_scale, row_cache_gen;
 static int lib_row_h(int lines) { int h = lines * LH(FONT_REG, NAME_PX) + 26; return h < 70 ? 70 : h; }
 static void lib_layout(int at_root) {
-    int rows = nents + (nents ? 1 : 0);
+    int rows = nents + (nents ? 2 : 0);
     if (row_cache_n == rows && row_cache_w == gfx_w && row_cache_scale == gfx_text_scale() && row_cache_gen == lib_gen) return;
     free(row_top); row_top = malloc((rows + 1) * sizeof(int));
     int y = 0;
@@ -341,8 +360,9 @@ static void lib_layout(int at_root) {
         row_top[r] = y;
         int lines = 1;
         if (r == 0) lines = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, has_audio_here || at_root ? "Играть всё" : "Играть всё (с подпапками)");
+        else if (r == 1) lines = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, "Перемешать всё");
         else {
-            entry_t *e = &ents[r - 1]; char name[512]; snprintf(name, sizeof name, "%s", e->name);
+            entry_t *e = &ents[r - 2]; char name[512]; snprintf(name, sizeof name, "%s", e->name);
             if (!e->is_dir) strip_ext(name);
             lines = gfx_text_lines(FONT_REG, NAME_PX, gfx_w - LIST_X - (e->is_dir ? 40 : 16), 2, name);
         }
@@ -362,7 +382,7 @@ static void draw_library(void) {
     text_vc(FONT_BOLD, 24, tx, top + hh / 2, gfx_w - tx - 14, C_TEXT, at_root ? "Библиотека" : base_name(cfg.browse));
     gfx_rect(0, top + hh - 1, gfx_w, 1, C_LINE);
     int ly = top + hh, view = bot - ly;
-    int rows = nents + (nents ? 1 : 0);
+    int rows = nents + (nents ? 2 : 0);
     lib_layout(at_root);
     content_h[SCR_LIBRARY] = row_top[rows];
     finish_scroll(SCR_LIBRARY, ly, view);
@@ -373,11 +393,18 @@ static void draw_library(void) {
         int y = ly + row_top[r] - scroll[SCR_LIBRARY], rh = row_top[r + 1] - row_top[r];
         if (y + rh < ly) continue;
         if (y > bot) break;
-        int id = r == 0 ? B_PLAY_ALL : B_ENTRY, arg = r - 1, mid = y + rh / 2;
+        int id = r == 0 ? B_PLAY_ALL : r == 1 ? B_SHUFFLE_ALL : B_ENTRY;
+        int arg = r - 2, mid = y + rh / 2;
         if (r == 0) {
             const char *label = has_audio_here || at_root ? "Играть всё" : "Играть всё (с подпапками)";
             int n = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, label);
             gfx_circle(36, mid, 20, C_ACCENT); draw_play_icon(38, mid, 16, C_BG);
+            gfx_text_wrap(FONT_BOLD, NAME_PX, LIST_X, vc(NAME_PX, mid) - (n - 1) * nlh / 2, gfx_w - LIST_X - 20, 2, C_ACCENT, label);
+        } else if (r == 1) {
+            const char *label = "Перемешать всё";
+            int n = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, label);
+            gfx_circle(36, mid, 20, C_PANEL);
+            draw_shuffle_icon(36, mid, 20, C_ACCENT);
             gfx_text_wrap(FONT_BOLD, NAME_PX, LIST_X, vc(NAME_PX, mid) - (n - 1) * nlh / 2, gfx_w - LIST_X - 20, 2, C_ACCENT, label);
         } else {
             entry_t *e = &ents[arg];
@@ -413,14 +440,30 @@ static void draw_player(void) {
         return;
     }
     // bottom-up: controls, seek bar, format line
-    int ctl_h = land ? 78 : 104, r = land ? 32 : 42;
+    int ctl_h = land ? 78 : 104, r = land ? 32 : 38;
     int cy = bot - ctl_h / 2 - (land ? 2 : 6);
-    int gap = land ? 120 : 112, cx = gfx_w / 2;
-    draw_skip_icon(cx - gap, cy, 30, -1, C_TEXT); add_button(cx - gap - 56, cy - 44, 112, 88, B_PREV, 0);
+    int cx = gfx_w / 2;
+    int gap = land ? 115 : 86;
+
+    // Назад (слева от центра)
+    draw_skip_icon(cx - gap, cy, 26, -1, C_TEXT);
+    add_button(cx - gap - 40, cy - 44, 80, 88, B_PREV, 0);
+
+    // Play / Pause (строго по центру экрана)
     gfx_circle(cx, cy, r, C_ACCENT);
-    if (st.playing) draw_pause_icon(cx, cy, r * 2 / 3, C_BG); else draw_play_icon(cx + 3, cy, r * 3 / 4, C_BG);
-    add_button(cx - r - 14, cy - r - 10, 2 * r + 28, 2 * r + 20, B_PLAYPAUSE, 0);
-    draw_skip_icon(cx + gap, cy, 30, 1, C_TEXT); add_button(cx + gap - 56, cy - 44, 112, 88, B_NEXT, 0);
+    if (st.playing) draw_pause_icon(cx, cy, r * 2 / 3, C_BG);
+    else draw_play_icon(cx + 3, cy, r * 3 / 4, C_BG);
+    add_button(cx - r - 6, cy - r - 10, 2 * r + 12, 2 * r + 20, B_PLAYPAUSE, 0);
+
+    // Вперёд (справа от центра)
+    draw_skip_icon(cx + gap, cy, 26, 1, C_TEXT);
+    add_button(cx + gap - 40, cy - 44, 80, 88, B_NEXT, 0);
+
+    // Перемешать (в правом углу на той же линии cy)
+    int sx = gfx_w - (land ? 48 : 30);
+    draw_shuffle_icon(sx, cy, 22, cfg.shuffle ? C_ACCENT : C_DIM);
+    add_button(sx - 26, cy - 44, 52, 88, B_SHUFFLE, 0);
+
 
     int tlh19 = LH(FONT_BOLD, 19);
     int py = cy - r - 18 - tlh19 - (land ? 4 : 14);   // seek bar, with the times under it
@@ -563,8 +606,8 @@ static void draw_settings(void) {
                  adb ? "включён" : "выключен",
                  adb ? "выключить" : "включить");
         y += big_button(m, y, bw, C_PANEL, FONT_REG, C_TEXT, adb_label, B_ADB, pass) + 14;
+        y += big_button(m, y, bw, C_PANEL, FONT_REG, C_TEXT, "Перезагрузить", B_REBOOT, pass) + 14;
         y += big_button(m, y, bw, C_PANEL, FONT_REG, 0xff6a6a, "Выключить (или удерживать питание)", B_POWEROFF, pass) + 14;
-        // if (pass) gfx_text(FONT_REG, 16, m, y + 6, 0, C_DIM, "ap80player " VERSION);
         y += LH(FONT_REG, 16) + 20;
         if (!pass) content_h[SCR_SETTINGS] = y - y0;
     }
@@ -752,6 +795,22 @@ static void power_off(void) {
     hw_set_brightness(0);
     execl("/sbin/poweroff", "poweroff", (char *)NULL);
     system("poweroff");
+    exit(0);
+}
+
+static void reboot_device(void) {
+    set_screen_on(1);
+    gfx_clear(C_BG);
+    gfx_text(FONT_BOLD, 24, 70, 220, 0, C_TEXT, "Перезагрузка\xe2\x80\xa6");
+    gfx_present();
+    audio_pause();
+    save_state();
+    audio_shutdown();
+    sync();
+    sleep(1);
+    hw_set_brightness(0);
+    execl("/sbin/reboot", "reboot", (char *)NULL);
+    system("reboot");
     exit(0);
 }
 
@@ -951,6 +1010,12 @@ static void on_button(button_t *b, int tx) {
         else { start_queue(cfg.browse, 0, p, 0, 1); screen = SCR_PLAYER; save_state(); dirty = 1; }
         break; }
     case B_PLAYPAUSE: audio_toggle(); save_state(); dirty = 1; break;
+    case B_SHUFFLE_ALL:
+        cfg.shuffle = 1;
+        audio_set_shuffle(1);
+        if (start_queue(cfg.browse, 1, NULL, 0, 1)) show_toast("Здесь нет музыки");
+        else { screen = SCR_PLAYER; save_state(); }
+        dirty = 1; break;
     case B_NEXT: audio_next(); dirty = 1; break;
     case B_PREV: audio_prev(); dirty = 1; break;
     case B_SEEK: audio_status(&st); if (st.dur > 0) { double f = (double)(tx - 20) / (gfx_w - 40); if (f < 0) f = 0; if (f > 1) f = 1; audio_seek(f * st.dur); } dirty = 1; break;
@@ -960,6 +1025,7 @@ static void on_button(button_t *b, int tx) {
     case B_STOCK:
         audio_pause(); save_state(); audio_shutdown(); hw_set_brightness(cfg.brightness);
         exit(EXIT_TO_STOCK);
+    case B_REBOOT: reboot_device(); break;
     case B_POWEROFF: power_off(); break;
     case B_USB_STORAGE: usb_enter(); break;
     case B_USB_CHARGE: usb_mode = 0; usb_prompt_done = 1; dirty = 1; break;
@@ -968,6 +1034,13 @@ static void on_button(button_t *b, int tx) {
     case B_USB_DAC: usb_dac_start(); break;
     case B_USB_DAC_DONE: usb_dac_stop(); break;
     case B_BT_BACK: case B_BT_POWER: case B_BT_DEV: case B_BT_FORGET: case B_BT_SCAN: case B_BT_FOUND: bt_button(b); break;
+    case B_SHUFFLE:
+        cfg.shuffle = !cfg.shuffle;
+        audio_set_shuffle(cfg.shuffle);
+        save_state();
+        show_toast(cfg.shuffle ? "Перемешивание: Вкл" : "Перемешивание: Выкл");
+        dirty = 1;
+        break;
     }
 }
 
@@ -1058,7 +1131,7 @@ static void on_signal(int sig) { (void)sig; save_state(); _exit(0); }
 int main(int argc, char **argv) {
     const char *assets = argc > 1 ? argv[1] : "/mnt/sd_0/ap80dev/player";
     char fr[512], fb[512];
-    snprintf(fr, sizeof fr, "%s/DejaVuSans.ttf", assets); snprintf(fb, sizeof fb, "%s/DejaVuSans-Bold.ttf", assets);
+    snprintf(fr, sizeof fr, "%s/font.ttf", assets); snprintf(fb, sizeof fb, "%s/font-Bold.ttf", assets);
     signal(SIGPIPE, SIG_IGN); signal(SIGTERM, on_signal); signal(SIGINT, on_signal);
     if (gfx_init(fr, fb)) return 1;
     hw_init();
@@ -1066,6 +1139,7 @@ int main(int argc, char **argv) {
     hw_set_brightness(cfg.brightness); hw_set_volume(cfg.volume); hw_set_filter(cfg.filter); audio_set_soft_volume(cfg.bt_volume);
     gfx_set_rotation(cfg.orientation); gfx_set_text_scale(text_sizes[cfg.text_size]); update_accel_power();
     audio_init();
+    audio_set_shuffle(cfg.shuffle);
     headset = hw_headset(); battery = hw_battery(); charging = hw_charging();
     bt_init(cfg.bt_on); update_output();
     if (!is_dir_path(cfg.browse) || strncmp(cfg.browse, MUSIC_ROOT, strlen(MUSIC_ROOT))) snprintf(cfg.browse, sizeof cfg.browse, "%s", MUSIC_ROOT);

@@ -4,7 +4,7 @@ set -e
 D=$(cd "$(dirname "$0")/.." && pwd)
 (cd "$D/app/player" && docker run --rm -v "$PWD":/p -w /p ap80-tc make 2>&1 | grep -E "error" && exit 1 || true)
 adb shell 'mkdir -p /mnt/sd_0/ap80dev/player'
-adb push "$D/app/player/build/ap80player" "$D/app/player/assets/DejaVuSans.ttf" "$D/app/player/assets/DejaVuSans-Bold.ttf" /mnt/sd_0/ap80dev/player/ >/dev/null
+adb push "$D/app/player/build/ap80player" "$D/app/player/assets/font.ttf" "$D/app/player/assets/font-Bold.ttf" /mnt/sd_0/ap80dev/player/ >/dev/null
 adb push "$D/sdcard/ap80dev/boot.sh" /mnt/sd_0/ap80dev/boot.sh >/dev/null
 adb shell 'killall hiby_player.sh hiby_player 2>/dev/null
 if pidof ap80player >/dev/null; then echo restart > /tmp/ap80p.cmd; sleep 3; fi

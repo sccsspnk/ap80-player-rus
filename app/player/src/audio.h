@@ -31,3 +31,5 @@ void audio_set_bluetooth(const char *mac);   // play to this Bluetooth device, o
 void audio_set_soft_volume(int vol);         // Bluetooth volume 0..100 (the jack uses the DAC volume)
 void audio_set_usb_dac(int on);
 unsigned audio_usb_dac_rate(void);
+void audio_set_shuffle(int on);
+int audio_get_shuffle(void);

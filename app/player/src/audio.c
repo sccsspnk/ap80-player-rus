@@ -38,7 +38,7 @@ typedef struct {
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static pthread_t th;
-static char **q; static int qn, qi;
+static char **q, **q_orig; static int qn, qi, shuffle_on;
 static int playing, quit, load_pending, autoplay_after_load;
 static double load_pos = 0, want_seek = -1;
 static dec_t dec; static int dec_open;
@@ -440,13 +440,82 @@ unsigned audio_usb_dac_rate(void) {
     return usb_dac_rate;
 }
 
+static void apply_shuffle(int full_random) {
+    if (!q || qn <= 1) return;
+    if (!shuffle_on) {
+        char *cur = (qi >= 0 && qi < qn) ? q[qi] : NULL;
+        for (int i = 0; i < qn; i++) {
+            q[i] = q_orig[i];
+            if (cur && q[i] == cur) qi = i;
+        }
+        return;
+    }
+
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    srand((unsigned)(ts.tv_nsec ^ ts.tv_sec));
+
+    if (full_random) {
+        for (int i = qn - 1; i > 0; i--) {
+            int j = rand() % (i + 1);
+            char *tmp = q[i];
+            q[i] = q[j];
+            q[j] = tmp;
+        }
+        qi = 0;
+        return;
+    }
+
+    if (qi > 0 && qi < qn) {
+        char *tmp = q[0];
+        q[0] = q[qi];
+        q[qi] = tmp;
+        qi = 0;
+    }
+    for (int i = qn - 1; i > 1; i--) {
+        int j = 1 + rand() % i;
+        char *tmp = q[i];
+        q[i] = q[j];
+        q[j] = tmp;
+    }
+}
+
 void audio_set_queue(char **paths, int count, int index, double pos, int autoplay) {
     pthread_mutex_lock(&lk);
-    for (int i = 0; i < qn; i++) free(q[i]); free(q);
-    q = paths; qn = count; qi = index < 0 || index >= count ? 0 : index;
-    load_pos = pos; load_pending = 1; autoplay_after_load = autoplay && count > 0; want_seek = -1;
+    for (int i = 0; i < qn; i++) free(q_orig ? q_orig[i] : q[i]);
+    free(q);
+    free(q_orig);
+    q = paths;
+    q_orig = count > 0 ? malloc(count * sizeof(char *)) : NULL;
+    if (q_orig) memcpy(q_orig, paths, count * sizeof(char *));
+    qn = count;
+    int full_rnd = (index < 0);
+    qi = (index < 0 || index >= count) ? 0 : index;
+    if (shuffle_on && count > 1) apply_shuffle(full_rnd);
+    load_pos = pos;
+    load_pending = 1;
+    autoplay_after_load = autoplay && count > 0;
+    want_seek = -1;
     if (!count) playing = 0;
-    pthread_cond_signal(&cv); pthread_mutex_unlock(&lk);
+    pthread_cond_signal(&cv);
+    pthread_mutex_unlock(&lk);
+}
+
+void audio_set_shuffle(int on) {
+    pthread_mutex_lock(&lk);
+    on = !!on;
+    if (on != shuffle_on) {
+        shuffle_on = on;
+        apply_shuffle(0);
+    }
+    pthread_mutex_unlock(&lk);
+}
+
+int audio_get_shuffle(void) {
+    pthread_mutex_lock(&lk);
+    int s = shuffle_on;
+    pthread_mutex_unlock(&lk);
+    return s;
 }
 
 static void cmd_play(int p) {

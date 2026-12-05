@@ -35,21 +35,12 @@ if [ ! -f $B/DONE ]; then
 fi
 savelog
 
-# --- 3. adb keeper (background) ---
-if [ -f $D/adb ]; then
-  (
-    /etc/init.d/K90adb start
-    while [ -f $D/adb ] || [ ! -d $D ]; do
-      sleep 5
-      grep -q 'adb' /sys/class/android_usb/android0/functions || { echo "re-forcing adb $(date)"; /etc/init.d/K90adb start; }
-      pidof adbd >/dev/null || ( /sbin/adbserver.sh & )
-    done
-  ) &
-fi
-
 # --- 4. player ---
 run_stock() { echo "starting stock player"; ( /usr/bin/hiby_player.sh & ); }
 up() { cut -d. -f1 /proc/uptime; }
+
+/etc/init.d/K90adb start
+
 if [ -f $D/no_stock ]; then
   P=$D/player
   if [ -f $P/ap80player ]; then

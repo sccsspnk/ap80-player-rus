@@ -10,7 +10,7 @@ DEV=/mnt/sd_0/ap80dev
 
 case "$1" in
   start)
-	echo -n "Starting $0 : begin "
+        echo -n "Starting $0 : begin "
 
     # wait up to 4s for the SD card to be mounted
     n=0
@@ -26,17 +26,17 @@ case "$1" in
         [ -f $PL01 ] && ( $PL01 & ) || echo " file <$PL01> don't exist."
     fi
 
-	echo -n "Starting $0 : end "
-	;;
+        echo -n "Starting $0 : end "
+        ;;
   stop)
-	echo -n "Stopping $0 : "
-	echo "OK"
-	;;
+        echo -n "Stopping $0 : "
+        echo "OK"
+        ;;
   restart|reload)
-	;;
+        ;;
   *)
-	echo "Usage: $0 {start|stop|restart}"
-	exit 1
+        echo "Usage: $0 {start|stop|restart}"
+        exit 1
 esac
 
 exit 0
