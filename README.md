@@ -1,75 +1,56 @@
-# AP80 Pro-X custom player
+# Кастомный плеер для AP80 Pro-X
 
-A small, fast replacement UI for the **Hidizs AP80 Pro-X** portable music player. It replaces the
-stock HiBy player app with a simple one and keeps HiBy's Linux and drivers.
+Небольшой и быстрый альтернативный интерфейс для портативного музыкального плеера **Hidizs AP80 Pro-X**. Он заменяет стандартное приложение плеера HiBy на более простое, сохраняя при этом стоковую ОС Linux и драйверы от HiBy.
 
-Plug in headphones (or pick Bluetooth headphones), browse the SD card by folder, and play a song or
-a whole folder. Large, readable type; no album art, e-book reader or step counter.
+Подключите наушники (или выберите Bluetooth-наушники), откройте нужную папку на SD-карте и запустите трек или всю папку целиком. Крупный, хорошо читаемый шрифт; никаких обложек альбомов, читалок электронных книг и шагомеров.
 
 <table>
   <tr>
-    <td><img src="docs/img/player.png" width="240" alt="Player playing over Bluetooth"></td>
-    <td><img src="docs/img/library_albums.png" width="240" alt="Library: folders"></td>
-    <td><img src="docs/img/library_tracks.png" width="240" alt="Library: tracks of a folder"></td>
-  </tr>
-  <tr>
-    <td><img src="docs/img/settings.png" width="240" alt="Settings"></td>
-    <td><img src="docs/img/bluetooth.png" width="240" alt="Bluetooth devices"></td>
-    <td><img src="docs/img/player_landscape.png" width="240" alt="Player in landscape"></td>
+    <td><img src="docs/img/settings.png" width="240" alt="Настройки"></td>
+    <td><img src="docs/img/bluetooth.png" width="240" alt="Устройства Bluetooth"></td>
   </tr>
 </table>
 
-> **Warning:** this project involves flashing modified firmware and running unofficial software
-> on the device. It is not affiliated with or endorsed by Hidizs or HiBy. Doing this may void your
-> warranty, and it can brick the device or lose data on the SD card. You do it at your own risk.
-> Make a full NAND backup first.
+> **Предупреждение:** этот проект предполагает прошивку модифицированного ПО и запуск неофициального софта
+> на устройстве. Он не связан с Hidizs или HiBy и не одобрен ими. Эти действия могут аннулировать вашу
+> гарантию, привести к поломке («окирпичиванию») устройства или потере данных на SD-карте. Вы делаете всё на свой страх и риск.
+> Сначала сделайте полный дамп (резервную копию) памяти NAND.
 
-## Features
+## Возможности
 
-### Playback
-- **Many formats** (see the table below), up to 24-bit/384 kHz output, and DSD.
-- **Gapless** between tracks with the same sample rate: the output stays open from one track to the
-  next.
-- **Folder queue:** tap a song to play it and the rest of its folder, or **Play all** to play a
-  folder with all its subfolders.
-- **Resume:** on boot the player opens paused at the last track and position (or keeps playing,
-  if you choose that in Settings).
-- **Draggable seek bar**, previous / play-pause / next.
-- **Tags:** title, artist and album from Vorbis comments, ID3 (including CP1251 Cyrillic) and MP4
-  tags; the file name is used when there are none.
-- **DAC filter:** the ES9219's 8 digital filters, selectable in Settings.
+### Воспроизведение
+- **Поддержка множества форматов** (см. таблицу ниже), вывод звука до 24 бит / 384 кГц и DSD.
+- **Воспроизведение без пауз (Gapless)** между треками с одинаковой частотой дискретизации: аудиовыход остаётся открытым при переходе от одного трека к другому.
+- **Очередь из папок:** нажмите на песню, чтобы воспроизвести её и оставшиеся треки в этой папке, или выберите **Play all** («Воспроизвести всё»), чтобы проиграть папку вместе со всеми вложенными подпапками.
+- **Возобновление:** при загрузке плеер открывается на паузе на последнем треке и моменте (или продолжает воспроизведение, если выбрать эту опцию в настройках).
+- **Перетаскиваемая полоса перемотки**, кнопки «предыдущий трек» / «пауза-воспроизведение» / «следующий трек».
+- **Теги:** название, исполнитель и альбом считываются из комментариев Vorbis, тегов ID3 (включая кириллицу в кодировке CP1251) и MP4; если тегов нет, используется имя файла.
+- **Фильтр ЦАП:** 8 цифровых фильтров микросхемы ES9219, доступных для выбора в настройках.
 
 ### Bluetooth
-- Play to **Bluetooth headphones, speakers or a car** (A2DP). The stock BlueZ stack picks the codec:
-  **LDAC**, aptX, AAC or SBC.
-- Scan for new devices and pair them, use a paired device with one tap, forget a device (with a
-  confirming second tap).
-- A paired device that connects by itself (headphones switched on, the car) becomes the output.
-- Separate volume for Bluetooth and for the headphone jack. Plugging into the jack always uses
-  the jack; unplugging it pauses.
+- Воспроизведение на **Bluetooth-наушники, колонки или автомобильную аудиосистему** (A2DP). Стандартный стек BlueZ сам выбирает кодек: **LDAC**, aptX, AAC или SBC.
+- Поиск новых устройств и сопряжение с ними, подключение к сопряжённому устройству в одно касание, удаление устройства (с подтверждением вторым нажатием).
+- Сопряжённое устройство, которое подключается само (включённые наушники, автомобиль), автоматически становится источником вывода звука.
+- Раздельная регулировка громкости для Bluetooth и для разъёма наушников. При подключении кабеля в разъём звук всегда переключается на него; при отключении воспроизведение ставится на паузу.
 
-### Interface
-- **Tray** with big Library / Player / Settings buttons, and a status line with play state, volume,
-  output and battery.
-- **Text size:** Normal, Large, Larger or Largest. Long names wrap instead of being cut off.
-- **Portrait or landscape**, either way up: a fixed orientation or phone-style **auto-rotate**.
-- **Smooth scrolling** lists, toasts for volume and events.
-- **Auto power off** after a set time with nothing playing and no buttons or screen touched.
-- **Hardware controls:** play/pause, next/prev, the volume knob (1, 2 or 3 steps per click), and
-  power (short press = screen on/off, long press = power off).
+### Интерфейс
+- **Нижняя панель** с большими кнопками «Библиотека» / «Плеер» / «Настройки», а также строка состояния с индикацией воспроизведения, громкости, устройства вывода и заряда батареи.
+- **Размер текста:** Обычный, Крупный, Очень крупный или Максимальный (Normal, Large, Larger, Largest). Длинные названия переносятся на новую строку, а не обрезаются.
+- **Портретная или альбомная ориентация**, в любом положении: фиксированная ориентация или **автоповорот** как на смартфоне.
+- **Плавная прокрутка** списков, всплывающие уведомления (тосты) для громкости и событий.
+- **Автовыключение** после заданного времени бездействия (когда ничего не играет и не нажимаются кнопки или экран).
+- **Аппаратное управление:** воспроизведение/пауза, следующий/предыдущий трек, колесо громкости (1, 2 или 3 шага за один щелчок) и кнопка питания (короткое нажатие — включение/выключение экрана, долгое — выключение устройства).
 
-### Settings
-Bluetooth, text size, brightness, screen-off timeout, auto power off (5 min to 1 hour, or never;
-10 min by default), auto-rotate, orientation, max volume, volume
-step, DAC filter, start paused or resume playing, USB storage, switch to the stock player, power off.
+### Настройки
+Bluetooth, размер текста, яркость, таймаут отключения экрана, автовыключение (от 5 минут до 1 часа или «никогда»; по умолчанию 10 минут), автоповорот, ориентация экрана, максимальная громкость, шаг громкости, фильтр ЦАП, запуск на паузе или продолжение воспроизведения, режим USB-накопителя, переключение на стоковый плеер, выключение питания.
 
 ### USB
-- **USB storage mode:** when a computer is connected the player offers to export the SD card as a
-  drive, so music can be copied over. It returns to the library when the drive is ejected.
-- **Stock player:** one tap switches to the stock HiBy player for one boot.
+- **Режим USB-накопителя:** при подключении к компьютеру плеер предлагает смонтировать SD-карту как диск, чтобы можно было скопировать музыку. После безопасного извлечения диска плеер возвращается в библиотеку.
+- **Стоковый плеер:** одно нажатие переключает устройство на стандартный плеер HiBy на одну загрузку.
 
-## Supported formats
-| Format | Extensions | Decoder |
+## Поддерживаемые форматы
+
+| Формат | Расширения | Декодер |
 |---|---|---|
 | FLAC | `.flac` | dr_flac |
 | MP3 | `.mp3` | dr_mp3 |
@@ -80,52 +61,52 @@ step, DAC filter, start paused or resume playing, USB storage, switch to the sto
 | AIFF, Wave64 | `.aif` `.aiff` `.aifc` `.w64` | FFmpeg |
 | WMA, WMA Pro, WMA Lossless | `.wma` | FFmpeg |
 | Musepack, MP2 | `.mpc` `.mp2` | FFmpeg |
-| Matroska audio | `.mka` | FFmpeg |
-| DSD (played as PCM, up to 192 kHz) | `.dsf` `.dff` | FFmpeg |
+| Аудио Matroska | `.mka` | FFmpeg |
+| DSD (воспроизводится как PCM, до 192 кГц) | `.dsf` `.dff` | FFmpeg |
 
-Lossless formats decode bit-exactly. Multichannel files are played as their first two channels.
+Форматы без потерь (Lossless) декодируются побитово точно (bit-exact). В многоканальных файлах воспроизводятся только первые два канала.
 
-## How it runs on the device
-The device is an Ingenic X1000 (MIPS32r2) with 64 MB RAM, Linux 3.10 and a 360×480 touch screen.
+## Как это работает на устройстве
 
-1. The device is flashed with stock firmware 1.1, modified in one place: the
-   `S92_03_start_music_player` init script (`firmware/mod/overlay`).
-2. That init hook runs `ap80dev/boot.sh` from the SD card. If `ap80dev/no_stock` exists, the
-   stock player is skipped.
-3. `boot.sh` (`sdcard/ap80dev/boot.sh`) keeps ADB on and runs `ap80dev/player/ap80player` in a
-   loop. If the app crashes repeatedly, it falls back to the stock player.
+Устройство построено на базе процессора Ingenic X1000 (MIPS32r2) с 64 МБ ОЗУ, ОС Linux 3.10 и сенсорным экраном 360×480.
 
-The stock firmware 1.1 image (`.upt`) is needed to rebuild the patched firmware, but it isn't
-included in this repo.
+1. На устройство устанавливается стоковая прошивка 1.1, изменённая только в одном месте: в скрипте инициализации `S92_03_start_music_player` (`firmware/mod/overlay`).
+2. Этот хук инициализации запускает скрипт `ap80dev/boot.sh` с SD-карты. Если существует файл `ap80dev/no_stock`, запуск стокового плеера пропускается.
+3. `boot.sh` (`sdcard/ap80dev/boot.sh`) поддерживает работу ADB и запускает `ap80dev/player/ap80player` в цикле. Если приложение многократно падает с ошибкой, происходит откат к стоковому плееру.
 
-## Layout
-| Path | Contents |
+Образ стоковой прошивки 1.1 (`.upt`) необходим для пересборки пропатченной прошивки, но в этот репозиторий он не включён.
+
+## Структура репозитория
+
+| Путь | Содержимое |
 |---|---|
-| `app/player` | The player: C, framebuffer UI, tinyalsa output, dr_flac/dr_mp3/dr_wav and FFmpeg decoders, stb_truetype text |
-| `app/fbtest`, `app/hello`, `app/acctest` | Hardware experiments |
-| `sdcard/ap80dev` | Files that go on the SD card (`boot.sh`, flag files) |
-| `firmware/mod/overlay` | The one file changed in the stock rootfs |
-| `tools/Dockerfile` | Cross toolchain image `ap80-tc` (Debian, mipsel gcc, UBI/ISO tools, qemu) |
-| `tools/scripts` | Firmware unpack/repack (`roundtrip.sh`, `build_upt.sh`, `verify.sh`) and qemu helpers |
-| `tools/deploy.sh`, `tools/shot.sh` | Build + push + restart over ADB; take a screenshot |
-| `tools/scripts/preview.sh` | Headless UI preview under qemu (portrait + landscape screenshots) |
-| `docs/hardware.md` | Hardware notes: display ioctls, inputs, ALSA controls, USB gadget, pitfalls |
-| `docs/stock_features.md` | Inventory of stock firmware features |
-| `docs/img`, `screenshots` | UI screenshots |
+| `app/player` | Сам плеер: язык C, интерфейс на базе фреймбуфера, вывод звука через tinyalsa, декодеры dr_flac/dr_mp3/dr_wav и FFmpeg, рендеринг текста stb_truetype |
+| `app/fbtest`, `app/hello`, `app/acctest` | Эксперименты с оборудованием |
+| `sdcard/ap80dev` | Файлы, которые помещаются на SD-карту (`boot.sh`, файлы-флаги) |
+| `firmware/mod/overlay` | Единственный изменённый файл в корневой файловой системе стоковой прошивки |
+| `tools/Dockerfile` | Образ кросс-компилятора `ap80-tc` (Debian, mipsel gcc, утилиты UBI/ISO, qemu) |
+| `tools/scripts` | Скрипты распаковки/перепаковки прошивки (`roundtrip.sh`, `build_upt.sh`, `verify.sh`) и вспомогательные скрипты для qemu |
+| `tools/deploy.sh`, `tools/shot.sh` | Сборка + загрузка на устройство + перезапуск по ADB; создание скриншота |
+| `tools/scripts/preview.sh` | Предпросмотр интерфейса в безголовом (headless) режиме под qemu (портретные и альбомные скриншоты) |
+| `docs/hardware.md` | Заметки об оборудовании: ioctl дисплея, устройства ввода, элементы управления ALSA, USB gadget, подводные камни |
+| `docs/stock_features.md` | Перечень функций стоковой прошивки |
+| `docs/img`, `screenshots` | Скриншоты интерфейса |
 
-## Build and deploy
+## Сборка и развёртывание
+
 ```sh
-git submodule update --init                      # tinyalsa
-docker build -t ap80-tc tools                      # once
-tools/build_ffmpeg.sh                              # once: downloads and cross-builds a small FFmpeg
-tools/deploy.sh                                     # build, push to the SD card over ADB, restart the app
-tools/shot.sh player                                # saves screenshots/player.png
+git submodule update --init   # tinyalsa
+docker build -t ap80-tc tools # выполнить один раз
+tools/build_ffmpeg.sh         # выполнить один раз: скачивает и кросс-компилирует облегчённую версию FFmpeg
+tools/deploy.sh               # сборка, отправка на SD-карту по ADB, перезапуск приложения
+tools/shot.sh player          # сохраняет screenshots/player.png
 ```
-Running the app needs the patched firmware and the `ap80dev/adb` and `ap80dev/no_stock` flag
-files on the card.
 
-### Debug FIFO
-While the app runs it reads commands from `/tmp/ap80p.cmd` on the device:
+Для запуска приложения требуются пропатченная прошивка и файлы-флаги `ap80dev/adb` и `ap80dev/no_stock` на SD-карте.
+
+### Отладочный FIFO-канал
+
+Во время работы приложение считывает команды из файла `/tmp/ap80p.cmd` на устройстве:
 - `tap x y`
 - `drag x1 y1 x2 y2`
 - `key play|next|prev|up|down|power`
@@ -133,24 +114,21 @@ While the app runs it reads commands from `/tmp/ap80p.cmd` on the device:
 - `restart`
 - `quit`
 
-## Things to know
-- Volume is an attenuation scale: 0 is loudest and 255 is mute.
-- Don't put the LCD controller to sleep (`SET_SLEEP` 1): it can hang the display driver. The app
-  only turns the backlight off.
-- The kx126 accelerometer driver's event stream doesn't work; auto-rotate reads the chip's registers
-  through the driver's `reg_read` debug hook and dynamic debug (`/dev/kmsg`). See `docs/hardware.md`.
-- Avoid hard resets while the SD card is mounted. One unclean reset wiped the `ap80dev` folder.
-- To return to stock, remove `ap80dev/no_stock`, or flash the stock or rollback `.upt`.
+## Что нужно знать
 
-## License
-The code in this repo is MIT-licensed; see `LICENSE`. Third-party components keep their own
-licenses:
-- dr_flac, dr_mp3 and dr_wav: public domain or MIT-0
-- stb_truetype: public domain or MIT
-- tinyalsa: BSD-3-Clause; a git submodule
-- FFmpeg (libavformat, libavcodec, libswresample, libavutil): LGPL 2.1 or later. It is downloaded
-  and built by `tools/build_ffmpeg.sh` (audio decoders only) and linked statically; the full source
-  of this app is here, so the binary can be relinked against a modified FFmpeg
-- DejaVu fonts: the Bitstream Vera / DejaVu license
+- Громкость работает по шкале затухания (аттенюации): 0 — максимальная громкость, 255 — без звука.
+- Не переводите контроллер ЖК-экрана в спящий режим (`SET_SLEEP` 1): это может привести к зависанию драйвера дисплея. Приложение отключает только подсветку.
+- Поток событий драйвера акселерометра kx126 не работает; автоповорот считывает регистры чипа через отладочный хук драйвера `reg_read` и динамическую отладку (`/dev/kmsg`). Подробности в `docs/hardware.md`.
+- Избегайте жёстких перезагрузок (hard reset), пока смонтирована SD-карта. Одна некорректная перезагрузка привела к полному удалению папки `ap80dev`.
+- Чтобы вернуться к стоковому плееру, удалите файл `ap80dev/no_stock` или прошейте стоковый (или откатный) файл `.upt`.
 
-Hidizs and HiBy firmware isn't included.
+## Лицензия
+
+Код в этом репозитории распространяется под лицензией MIT; подробности см. в файле `LICENSE`. Сторонние компоненты сохраняют свои собственные лицензии:
+- dr_flac, dr_mp3 и dr_wav: общественное достояние (public domain) или MIT-0
+- stb_truetype: общественное достояние (public domain) или MIT
+- tinyalsa: BSD-3-Clause (подключена как git-подмодуль)
+- FFmpeg (libavformat, libavcodec, libswresample, libavutil): LGPL 2.1 или новее. Скачивается и собирается скриптом `tools/build_ffmpeg.sh` (только аудиодекодеры) и линкуется статически; полный исходный код этого приложения открыт, поэтому бинарный файл можно перелинковать с модифицированной версией FFmpeg
+- Шрифты DejaVu: лицензия Bitstream Vera / DejaVu
+
+Прошивки Hidizs и HiBy в репозиторий не включены.
