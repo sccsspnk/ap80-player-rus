@@ -29,3 +29,5 @@ int audio_files_closed(void);           // 1 when no track file is open (safe to
 int audio_is_audio_file(const char *name);
 void audio_set_bluetooth(const char *mac);   // play to this Bluetooth device, or to the jack when NULL / ""
 void audio_set_soft_volume(int vol);         // Bluetooth volume 0..100 (the jack uses the DAC volume)
+void audio_set_usb_dac(int on);
+unsigned audio_usb_dac_rate(void);

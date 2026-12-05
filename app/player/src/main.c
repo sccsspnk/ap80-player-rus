@@ -192,7 +192,7 @@ static char pending_select[18];                    // use this device once pairi
 typedef struct { int x, y, w, h, id, arg; } button_t;
 static button_t buttons[128]; static int nbuttons;
 enum { B_NONE, B_BACK_DIR, B_PLAY_ALL, B_ENTRY, B_TAB, B_PLAYPAUSE, B_NEXT, B_PREV,
-       B_SEEK, B_SET_DEC, B_SET_INC, B_SET_CYCLE, B_STOCK, B_POWEROFF, B_USB_STORAGE, B_USB_CHARGE, B_USB_DONE,
+       B_SEEK, B_SET_DEC, B_SET_INC, B_SET_CYCLE, B_STOCK, B_POWEROFF, B_USB_STORAGE, B_USB_CHARGE, B_USB_DONE, B_USB_DAC, B_USB_DAC_DONE,
        B_BT_BACK, B_BT_POWER, B_BT_DEV, B_BT_FORGET, B_BT_SCAN, B_BT_FOUND, B_ADB };
 enum { S_BT, S_TEXTSIZE, S_BRIGHT, S_TIMEOUT, S_AUTOOFF, S_AUTOROT, S_ORIENT, S_MAXVOL, S_VOLSTEP, S_FILTER, S_RESUME };
 
@@ -553,6 +553,10 @@ static void draw_settings(void) {
         int usb = usb_host_connected();
         y += big_button(m, y, bw, usb ? C_ACCENT : C_PANEL, usb ? FONT_BOLD : FONT_REG, usb ? C_BG : C_TEXT,
                         usb ? "USB-накопитель (копировать музыку)" : "Вернуться к штатному плееру", usb ? B_USB_STORAGE : B_STOCK, pass) + 14;
+        if (usb) {
+            y += big_button(m, y, bw, C_PANEL, FONT_BOLD, C_ACCENT,
+                            "Режим USB-ЦАП (звуковая карта)", B_USB_DAC, pass) + 14;
+        }
         int adb = adb_running();
         char adb_label[96];
         snprintf(adb_label, sizeof adb_label, "ADB: %s (нажмите, чтобы %s)",
@@ -644,23 +648,27 @@ static void draw_bt_page(void) {
 
 static void draw_usb_prompt(void) {
     int top = content_y(), m = 20, w = gfx_w - 2 * m, land = landscape();
-    int y = top + (land ? 14 : 34);
-    y += gfx_text_wrap(FONT_BOLD, 26, m, y, w, 2, C_TEXT, "Подключено к компьютеру") * LH(FONT_BOLD, 26) + 10;
-    y += gfx_text_wrap(FONT_REG, 20, m, y, w, 5, C_DIM, "Используйте USB-накопитель, чтобы копировать музыку на SD-карту. Воспроизведение остановится, пока карта подключена.") * LH(FONT_REG, 20) + 16;
-    int bh = LH(FONT_BOLD, 24) + 34; if (bh < (land ? 60 : 72)) bh = land ? 60 : 72;
+    int y = top + (land ? 10 : 24);
+    y += gfx_text_wrap(FONT_BOLD, 26, m, y, w, 2, C_TEXT, "Подключено к компьютеру") * LH(FONT_BOLD, 26) + 8;
+    y += gfx_text_wrap(FONT_REG, 19, m, y, w, 4, C_DIM, "Выберите режим работы USB:") * LH(FONT_REG, 19) + 14;
+    int bh = LH(FONT_BOLD, 22) + (land ? 22 : 28);
     if (land) {
-        int bw = (w - 16) / 2;
+        int bw = (w - 24) / 3;
         if (y + bh > gfx_h - 8) y = gfx_h - 8 - bh;
-        gfx_rrect(m, y, bw, bh, 14, C_ACCENT); text_center(FONT_BOLD, 23, m + bw / 2, y + bh / 2, bw - 16, C_BG, "USB-накопитель");
+        gfx_rrect(m, y, bw, bh, 12, C_ACCENT); text_center(FONT_BOLD, 20, m + bw / 2, y + bh / 2, bw - 12, C_BG, "Накопитель");
         add_button(m, y, bw, bh, B_USB_STORAGE, 0);
-        gfx_rrect(m, y, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 24, gfx_w / 2, y + bh / 2, w - 16, C_TEXT, "Только зарядка");
-        add_button(m + bw + 16, y, bw, bh, B_USB_CHARGE, 0);
+        gfx_rrect(m + bw + 12, y, bw, bh, 12, C_PANEL); text_center(FONT_BOLD, 20, m + bw + 12 + bw / 2, y + bh / 2, bw - 12, C_ACCENT, "USB-ЦАП");
+        add_button(m + bw + 12, y, bw, bh, B_USB_DAC, 0);
+        gfx_rrect(m + 2 * (bw + 12), y, bw, bh, 12, C_PANEL); text_center(FONT_BOLD, 20, m + 2 * (bw + 12) + bw / 2, y + bh / 2, bw - 12, C_TEXT, "Зарядка");
+        add_button(m + 2 * (bw + 12), y, bw, bh, B_USB_CHARGE, 0);
     } else {
-        if (y + 2 * bh + 16 > gfx_h - 12) y = gfx_h - 12 - 2 * bh - 16;
-        gfx_rrect(m, y, w, bh, 14, C_ACCENT); text_center(FONT_BOLD, 24, gfx_w / 2, y + bh / 2, w - 16, C_BG, "USB-накопитель");
+        gfx_rrect(m, y, w, bh, 14, C_ACCENT); text_center(FONT_BOLD, 23, gfx_w / 2, y + bh / 2, w - 16, C_BG, "USB-накопитель");
         add_button(m, y, w, bh, B_USB_STORAGE, 0);
-        y += bh + 16;
-        gfx_rrect(m, y, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 24, gfx_w / 2, y + bh / 2, w - 16, C_TEXT, "Только зарядка");
+        y += bh + 12;
+        gfx_rrect(m, y, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 23, gfx_w / 2, y + bh / 2, w - 16, C_ACCENT, "USB-ЦАП");
+        add_button(m, y, w, bh, B_USB_DAC, 0);
+        y += bh + 12;
+        gfx_rrect(m, y, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 23, gfx_w / 2, y + bh / 2, w - 16, C_TEXT, "Только зарядка");
         add_button(m, y, w, bh, B_USB_CHARGE, 0);
     }
 }
@@ -677,13 +685,27 @@ static void draw_usb_storage(void) {
     gfx_rrect(m, by, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 24, gfx_w / 2, by + bh / 2, w - 16, C_TEXT, "Готово");
     add_button(m, by, w, bh, B_USB_DONE, 0);
 }
-
+static void draw_usb_dac(void) {
+    int top = content_y(), m = 20, w = gfx_w - 2 * m, land = landscape();
+    int bh = LH(FONT_BOLD, 24) + 30; if (bh < (land ? 56 : 68)) bh = land ? 56 : 68;
+    int by = gfx_h - bh - (land ? 12 : 24), y = top + (land ? 12 : 28);
+    y += gfx_text_wrap(FONT_BOLD, 26, m, y, w, 1, C_ACCENT, "Режим USB-ЦАП") * LH(FONT_BOLD, 26) + 12;
+    unsigned r = audio_usb_dac_rate();
+    char info[64];
+    if (r) snprintf(info, sizeof info, "Активен · %.1f кГц · %s", r / 1000.0, hw_detect_wired_port() == HW_OUT_2_5MM ? "2.5 мм" : "3.5 мм");
+    else snprintf(info, sizeof info, "Ожидание потока с компьютера…");
+    y += gfx_text_wrap(FONT_REG, 21, m, y, w, 3, C_TEXT, info) * LH(FONT_REG, 21) + 10;
+    gfx_text_wrap(FONT_REG, 18, m, y, w, 4, C_DIM, "Выберите «AP80 Pro» в настройках звука на ПК. Громкость регулируется колёсиком.");
+    gfx_rrect(m, by, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 24, gfx_w / 2, by + bh / 2, w - 16, C_TEXT, "Выйти");
+    add_button(m, by, w, bh, B_USB_DAC_DONE, 0);
+}
 static void render(void) {
     nbuttons = 0;
     gfx_clip(0, 0, gfx_w, gfx_h);
     gfx_clear(C_BG);
     if (usb_mode == 1) draw_usb_prompt();
     else if (usb_mode == 2) draw_usb_storage();
+    else if (usb_mode == 3) draw_usb_dac();
     else {
         if (screen == SCR_LIBRARY) draw_library();
         else if (screen == SCR_PLAYER) draw_player();
@@ -718,7 +740,7 @@ static void change_volume(int d) {
     int *pv = out_bt ? &cfg.bt_volume : &cfg.volume;
     int v = *pv + d; if (v < 0) v = 0; if (v > cfg.max_volume) v = cfg.max_volume;
     *pv = v; if (out_bt) audio_set_soft_volume(v); else hw_set_volume(v);
-    char s[32]; snprintf(s, sizeof s, v ? "Volume %d" : "Без звука", v); if (screen_on) show_toast(s);
+    char s[32]; snprintf(s, sizeof s, v ? "Громкость %d" : "Без звука", v); if (screen_on) show_toast(s);
 }
 static void enter_dir(const char *dir) { snprintf(cfg.browse, sizeof cfg.browse, "%s", dir); lib_load(cfg.browse); scroll[SCR_LIBRARY] = 0; dirty = 1; }
 
@@ -731,6 +753,28 @@ static void power_off(void) {
     execl("/sbin/poweroff", "poweroff", (char *)NULL);
     system("poweroff");
     exit(0);
+}
+
+static void usb_dac_start(void) {
+    char msg[128];
+    if (adb_running()) { system("/etc/init.d/K90adb stop"); adb_cached = -1; }
+    audio_pause();
+    save_state();
+    if (usb_dac_enter(msg, sizeof msg)) {
+        show_toast(msg);
+        if (!adb_running()) { system("/etc/init.d/K90adb start"); adb_cached = -1; }
+        return;
+    }
+    audio_set_usb_dac(1);
+    usb_mode = 3; dirty = 1;
+}
+static void usb_dac_stop(void) {
+    audio_set_usb_dac(0);
+    usb_dac_exit();
+    usb_mode = 0; usb_prompt_done = 1; dirty = 1;
+    last_input_ms = now_ms();
+    show_toast("Режим USB-ЦАП выключен");
+    if (!adb_running()) { system("/etc/init.d/K90adb start"); adb_cached = -1; }
 }
 
 static void usb_enter(void) {
@@ -921,6 +965,8 @@ static void on_button(button_t *b, int tx) {
     case B_USB_CHARGE: usb_mode = 0; usb_prompt_done = 1; dirty = 1; break;
     case B_USB_DONE: usb_leave(); break;
     case B_ADB: adb_toggle(); break;
+    case B_USB_DAC: usb_dac_start(); break;
+    case B_USB_DAC_DONE: usb_dac_stop(); break;
     case B_BT_BACK: case B_BT_POWER: case B_BT_DEV: case B_BT_FORGET: case B_BT_SCAN: case B_BT_FOUND: bt_button(b); break;
     }
 }
@@ -929,7 +975,8 @@ static void handle(hw_event_t *e) {
     long t = now_ms();
     int was_off = !screen_on;
     if (e->type != EV_TOUCH_MOVE) last_input_ms = t;
-    if (usb_mode && e->type != EV_POWER_SHORT && e->type < EV_TOUCH_DOWN) return;  // no playback while USB dialogs are up
+    if (usb_mode && usb_mode != 3 && e->type != EV_POWER_SHORT && e->type < EV_TOUCH_DOWN) return;
+    if (usb_mode == 3 && (e->type == EV_KEY_PLAY || e->type == EV_KEY_NEXT || e->type == EV_KEY_PREV)) return;
     switch (e->type) {
     case EV_KEY_PLAY: audio_toggle(); save_state(); dirty = 1; break;
     case EV_KEY_NEXT: audio_next(); dirty = 1; break;
@@ -1062,6 +1109,7 @@ int main(int argc, char **argv) {
             if (hs != headset) { headset = hs; dirty = 1; if (!hs) { audio_pause(); show_toast("Наушники отключены"); } update_output(); }
             if (forget_armed >= 0 && t > forget_until) { forget_armed = -1; dirty = 1; }
             if (usb_mode == 2) { if (usb_storage_done()) usb_leave(); }
+            else if (usb_mode == 3) { if (!usb_power()) usb_dac_stop(); else dirty = 1; }
             else if (!usb_power()) { usb_prompt_done = 0; if (usb_mode == 1) { usb_mode = 0; dirty = 1; } }
             else if (!usb_mode && !usb_prompt_done && usb_host_connected()) { usb_mode = 1; set_screen_on(1); last_input_ms = t; dirty = 1; }
             static int bat_tick; if (++bat_tick >= 60) { bat_tick = 0; battery = hw_battery(); charging = hw_charging(); dirty = 1; }

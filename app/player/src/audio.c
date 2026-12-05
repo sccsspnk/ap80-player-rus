@@ -15,6 +15,8 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include <tinyalsa/asoundlib.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
 
 #define DR_FLAC_IMPLEMENTATION
 #define DR_MP3_IMPLEMENTATION
@@ -48,6 +50,8 @@ static long last_jack_check;
 static int err_output;                      // err came from the output, cleared once it plays again
 static time_t last_active;
 static char err[128];
+static int usb_dac_on;
+static unsigned usb_dac_rate;
 
 static long mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec; }
 
@@ -273,12 +277,91 @@ static int out_write(int32_t *buf, int n) {
     return 0;
 }
 
+static unsigned parse_uac_rate(const uint32_t *info, int words, unsigned cur) {
+    static const unsigned valid[] = { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
+    for (int i = 0; i < words; i++) {
+        for (int j = 0; j < 8; j++) {
+            if (info[i] == valid[j]) return valid[j];
+        }
+    }
+    return cur ? cur : 48000;
+}
+
+static void run_usb_dac(void) {
+    int ufd = -1;
+    for (int i = 0; i < 30 && ufd < 0; i++) {
+        ufd = open("/dev/uac_sa", O_RDWR);
+        if (ufd < 0) usleep(100000);
+    }
+    if (ufd < 0) return;
+
+    uint64_t prep[32] = { 0 };
+    ioctl(ufd, 2, prep); // FIGETBSZ (prepare)
+
+    static int32_t raw[960 * 2]; // static: выровнено по 4 байтам и не нагружает стек потока
+    uint64_t info[32] = { 0 };
+    uint64_t start_arg[32] = { 0 };
+
+    unsigned rate = 48000;
+    int prepared = 0;
+
+    for (;;) {
+        pthread_mutex_lock(&lk);
+        int active = usb_dac_on && !quit;
+        pthread_mutex_unlock(&lk);
+        if (!active) break;
+
+        memset(info, 0, sizeof info);
+        if (ioctl(ufd, 0, info) == 0) {
+            unsigned r = parse_uac_rate((const uint32_t *)info, 64, rate);
+            if (r != rate || !prepared) {
+                rate = r;
+                usb_dac_rate = rate;
+                ioctl(ufd, 1, start_arg); // FIBMAP (start stream)
+                prepared = 1;
+            }
+        }
+
+        int target_port = hw_detect_wired_port();
+        if (pcm_ensure(rate, "", target_port) != 0) {
+            usleep(50000);
+            continue;
+        }
+
+        int rd = read(ufd, raw, sizeof raw);
+        if (rd > 0) {
+            int frames = rd / 8;
+            volatile int32_t *vp = raw;
+            for (int i = 0; i < frames * 2; i++)
+                vp[i] = (int32_t)((uint32_t)vp[i] >> 8);
+            out_write(raw, frames);
+            last_active = mono_s();
+        } else {
+            prepared = 0;
+            usleep(10000);
+        }
+    }
+
+    close(ufd);
+    usb_dac_rate = 0;
+    pcm_release();
+}
+
 // ---------- worker ----------
 static void *worker(void *arg) {
     (void)arg;
     static int32_t buf[PERIOD_FRAMES * 2];
     pthread_mutex_lock(&lk);
     while (!quit) {
+        if (usb_dac_on) {
+            playing = 0;
+            pthread_mutex_unlock(&lk);
+            pcm_release();
+            run_usb_dac();
+            pthread_mutex_lock(&lk);
+            last_active = mono_s();
+            continue;
+        }
         if (load_pending) {
             load_pending = 0;
             char *path = qi >= 0 && qi < qn ? strdup(q[qi]) : NULL;
@@ -301,7 +384,8 @@ static void *worker(void *arg) {
         if (want_seek >= 0 && dec_open) { dec_seek(&dec, (uint64_t)(want_seek * dec.rate)); want_seek = -1; }
         if (!playing || !dec_open) {
             if (pcm || bt_fd >= 0) { pthread_mutex_unlock(&lk); pcm_release(); pthread_mutex_lock(&lk); last_active = mono_s(); }
-            if (!load_pending && want_seek < 0 && !quit && !(playing && dec_open)) pthread_cond_wait(&cv, &lk);
+            if (!load_pending && want_seek < 0 && !quit && !usb_dac_on && !(playing && dec_open))
+                pthread_cond_wait(&cv, &lk);
             continue;
         }
         unsigned rate = dec.rate; char bt[18]; snprintf(bt, sizeof bt, "%s", bt_want);
@@ -337,11 +421,23 @@ static void *worker(void *arg) {
 int audio_init(void) { last_active = mono_s(); return pthread_create(&th, NULL, worker, NULL); }
 
 void audio_shutdown(void) {
-    pthread_mutex_lock(&lk); quit = 1; pthread_cond_signal(&cv); pthread_mutex_unlock(&lk);
+    pthread_mutex_lock(&lk); quit = 1; usb_dac_on = 0; pthread_cond_signal(&cv); pthread_mutex_unlock(&lk);
     pthread_join(th, NULL);
     if (dec_open) dec_close(&dec);
     hw_set_output(HW_OUT_OFF);
     cur_port = 0;
+}
+
+void audio_set_usb_dac(int on) {
+    pthread_mutex_lock(&lk);
+    usb_dac_on = !!on;
+    if (usb_dac_on) playing = 0;
+    pthread_cond_signal(&cv);
+    pthread_mutex_unlock(&lk);
+}
+
+unsigned audio_usb_dac_rate(void) {
+    return usb_dac_rate;
 }
 
 void audio_set_queue(char **paths, int count, int index, double pos, int autoplay) {
@@ -355,7 +451,7 @@ void audio_set_queue(char **paths, int count, int index, double pos, int autopla
 
 static void cmd_play(int p) {
     pthread_mutex_lock(&lk);
-    if (qn) { if (load_pending) autoplay_after_load = p; else playing = p && dec_open; }
+    if (qn && !usb_dac_on) { if (load_pending) autoplay_after_load = p; else playing = p && dec_open; }
     pthread_cond_signal(&cv); pthread_mutex_unlock(&lk);
 }
 void audio_play(void) { cmd_play(1); }
@@ -386,7 +482,7 @@ int audio_files_closed(void) {
 
 int audio_idle_seconds(void) {
     pthread_mutex_lock(&lk);
-    int idle = playing ? 0 : (int)(mono_s() - last_active);
+    int idle = (playing || usb_dac_on) ? 0 : (int)(mono_s() - last_active);
     int on = cur_port != 0;
     pthread_mutex_unlock(&lk);
     return on ? idle : -1;
@@ -419,7 +515,7 @@ void audio_set_soft_volume(int vol) {
 
 void audio_amp_off(void) {
     pthread_mutex_lock(&lk);
-    if (!playing && !pcm && cur_port) {
+    if (!playing && !usb_dac_on && !pcm && cur_port) {
         hw_set_output(HW_OUT_OFF);
         cur_port = 0;
     }
