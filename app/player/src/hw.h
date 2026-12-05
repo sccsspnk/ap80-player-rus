@@ -7,6 +7,12 @@ enum {
 };
 typedef struct { int type, x, y; } hw_event_t;
 
+enum {
+    HW_OUT_OFF   = 0,
+    HW_OUT_2_5MM = 1,
+    HW_OUT_3_5MM = 2,
+};
+
 int hw_init(void);
 int hw_input_fds(int *fds, int max);       // fds to poll for input
 // Reads pending input from a ready fd; returns the number of events written to out.
@@ -15,7 +21,8 @@ int hw_power_pending_ms(void);             // >0 while power is held (for long-p
 int hw_power_check_long(void);             // returns 1 once when the hold passes the long-press threshold
 
 void hw_set_volume(int vol);               // 0..100 (0 = mute); mapped to DAC attenuation
-void hw_set_output(int on);                // 1 = 3.5 mm headphone path, 0 = amp off
+void hw_set_output(int port);              // HW_OUT_OFF, HW_OUT_2_5MM, HW_OUT_3_5MM
+int hw_detect_wired_port(void);            // returns HW_OUT_2_5MM or HW_OUT_3_5MM
 void hw_set_filter(int f);                 // DAC digital filter 0..7
 void hw_set_brightness(int b);             // 0..255
 int hw_battery(void);                      // percent, or -1

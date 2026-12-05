@@ -620,12 +620,12 @@ static void draw_bt_page(void) {
             if (!bts.npaired) y += bt_note(y, pass, C_DIM, "Сопряжённых устройств пока нет.");
             y += 14;
             y += big_button(m, y, gfx_w - 2 * m, C_PANEL, FONT_REG, bts.scanning ? C_DIM : C_TEXT,
-                            bts.scanning ? "Поискâ¦" : "Поиск новых устройств", bts.scanning ? B_NONE : B_BT_SCAN, pass) + 6;
+                            bts.scanning ? "Поиск" : "Поиск новых устройств", bts.scanning ? B_NONE : B_BT_SCAN, pass) + 6;
             if (bts.nfound) {
                 y += bt_section(y, pass, "Найдено · нажмите для сопряжения");
                 for (int i = 0; i < bts.nfound; i++) {
                     bt_dev_t *d = &bts.found[i];
-                    y += bt_row(y, pass, d->name, !strcasecmp(bts.pairing, d->mac) ? "Сопряжениеâ¦" : d->mac, C_TEXT, B_BT_FOUND, i, NULL, 0, 0);
+                    y += bt_row(y, pass, d->name, !strcasecmp(bts.pairing, d->mac) ? "Сопряжение" : d->mac, C_TEXT, B_BT_FOUND, i, NULL, 0, 0);
                 }
             }
             if (bts.msg[0]) y += bt_note(y, pass, 0xff6a6a, bts.msg);

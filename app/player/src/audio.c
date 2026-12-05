@@ -43,8 +43,10 @@ static dec_t dec; static int dec_open;
 static struct pcm *pcm; static unsigned pcm_rate;
 static char bt_want[18], bt_out[18];        // Bluetooth device to play to ("" = jack), device of the open stream
 static pid_t bt_pid; static int bt_fd = -1; static int bt_gain = 65536;   // software volume, 16.16
+static int cur_port; // 0 = off, HW_OUT_3_5MM, HW_OUT_2_5MM
+static long last_jack_check;
 static int err_output;                      // err came from the output, cleared once it plays again
-static int amp_on; static time_t last_active;
+static time_t last_active;
 static char err[128];
 
 static long mono_s(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec; }
@@ -182,6 +184,16 @@ static void dec_seek(dec_t *d, uint64_t frame) {
     if (ok) d->pos = frame;
 }
 
+static int read_int_file(const char *path, int *out) {
+    FILE *f = fopen(path, "r");
+    int v;
+    if (!f) return -1;
+    if (fscanf(f, "%d", &v) != 1) { fclose(f); return -1; }
+    fclose(f);
+    *out = v;
+    return 0;
+}
+
 // ---------- output ----------
 // The headphone jack goes through tinyalsa (hw:0,0, 24-bit). Bluetooth goes to an aplay process on the
 // BlueZ ALSA plugin, which accepts only 16-bit; the pipe to it paces us.
@@ -192,24 +204,53 @@ static void pcm_release(void) {
         int st; waitpid(bt_pid, &st, 0);
     }
 }
-static int pcm_ensure(unsigned rate, const char *bt) {
-    if ((pcm || bt_fd >= 0) && pcm_rate == rate && !strcmp(bt, bt_out)) return 0;
-    pcm_release();
+static int pcm_ensure(unsigned rate, const char *bt, int target_port) {
     if (bt[0]) {
-        if (amp_on) { hw_set_output(0); amp_on = 0; }
+        if ((pcm || bt_fd >= 0) && pcm_rate == rate && !strcmp(bt, bt_out)) return 0;
+        pcm_release();
+        if (cur_port) { hw_set_output(HW_OUT_OFF); cur_port = 0; }
         bt_pid = bt_aplay(bt, rate, &bt_fd);
-        if (bt_pid < 0) { bt_fd = -1; snprintf(err, sizeof err, "Ошибка вывода Bluetooth"); err_output = 1; return -1; }
-        snprintf(bt_out, sizeof bt_out, "%s", bt); pcm_rate = rate; return 0;
+        if (bt_pid < 0) {
+            bt_fd = -1;
+            snprintf(err, sizeof err, "Ошибка вывода Bluetooth");
+            err_output = 1;
+            return -1;
+        }
+        snprintf(bt_out, sizeof bt_out, "%s", bt);
+        pcm_rate = rate;
+        return 0;
     }
+
+    if (pcm && pcm_rate == rate && !bt_out[0]) {
+        if (cur_port != target_port) {
+            hw_set_output(target_port);
+            cur_port = target_port;
+        }
+        return 0;
+    }
+
+    pcm_release();
     bt_out[0] = 0;
-    if (!amp_on) { hw_set_output(1); amp_on = 1; usleep(30000); }
-    struct pcm_config cfg = { .channels = 2, .rate = rate, .period_size = PERIOD_FRAMES, .period_count = PERIOD_COUNT, .format = PCM_FORMAT_S24_LE };
+    if (cur_port != target_port) {
+        hw_set_output(target_port);
+        cur_port = target_port;
+        usleep(30000);
+    }
+
+    struct pcm_config cfg = {
+        .channels = 2, .rate = rate, .period_size = PERIOD_FRAMES,
+        .period_count = PERIOD_COUNT, .format = PCM_FORMAT_S24_LE
+    };
     pcm = pcm_open(0, 0, PCM_OUT, &cfg);
     if (!pcm || !pcm_is_ready(pcm)) {
         snprintf(err, sizeof err, "Audio output error: %s", pcm ? pcm_get_error(pcm) : "open");
-        fprintf(stderr, "%s\n", err); err_output = 1; pcm_release(); return -1;
+        fprintf(stderr, "%s\n", err);
+        err_output = 1;
+        pcm_release();
+        return -1;
     }
-    pcm_rate = rate; return 0;
+    pcm_rate = rate;
+    return 0;
 }
 static int out_write(int32_t *buf, int n) {
     if (pcm) {
@@ -264,8 +305,14 @@ static void *worker(void *arg) {
             continue;
         }
         unsigned rate = dec.rate; char bt[18]; snprintf(bt, sizeof bt, "%s", bt_want);
+        int target_port = cur_port ? cur_port : HW_OUT_3_5MM;
+        long now = mono_s();
+        if (!bt[0] && (now - last_jack_check >= 1 || !cur_port)) {
+            target_port = hw_detect_wired_port();
+            last_jack_check = now;
+        }
         pthread_mutex_unlock(&lk);
-        int n = 0, ok = pcm_ensure(rate, bt) == 0;
+        int n = 0, ok = pcm_ensure(rate, bt, target_port) == 0;
         if (ok) {
             n = dec_read(&dec, buf, PERIOD_FRAMES);
             if (n > 0 && out_write(buf, n)) ok = 0;
@@ -293,7 +340,8 @@ void audio_shutdown(void) {
     pthread_mutex_lock(&lk); quit = 1; pthread_cond_signal(&cv); pthread_mutex_unlock(&lk);
     pthread_join(th, NULL);
     if (dec_open) dec_close(&dec);
-    hw_set_output(0); amp_on = 0;
+    hw_set_output(HW_OUT_OFF);
+    cur_port = 0;
 }
 
 void audio_set_queue(char **paths, int count, int index, double pos, int autoplay) {
@@ -337,7 +385,10 @@ int audio_files_closed(void) {
 }
 
 int audio_idle_seconds(void) {
-    pthread_mutex_lock(&lk); int idle = playing ? 0 : (int)(mono_s() - last_active); int on = amp_on; pthread_mutex_unlock(&lk);
+    pthread_mutex_lock(&lk);
+    int idle = playing ? 0 : (int)(mono_s() - last_active);
+    int on = cur_port != 0;
+    pthread_mutex_unlock(&lk);
     return on ? idle : -1;
 }
 
@@ -368,6 +419,9 @@ void audio_set_soft_volume(int vol) {
 
 void audio_amp_off(void) {
     pthread_mutex_lock(&lk);
-    if (!playing && !pcm && amp_on) { hw_set_output(0); amp_on = 0; }
+    if (!playing && !pcm && cur_port) {
+        hw_set_output(HW_OUT_OFF);
+        cur_port = 0;
+    }
     pthread_mutex_unlock(&lk);
 }
