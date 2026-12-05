@@ -83,8 +83,8 @@ int hw_input_fds(int *fds, int max) {
 static int map_key(int code) {
     switch (code) {
     case KEY_PLAYPAUSE: case KEY_PLAYCD: case KEY_PAUSECD: case KEY_MEDIA: return EV_KEY_PLAY;
-    case KEY_PREVIOUSSONG: case KEY_FASTFORWARD: return EV_KEY_NEXT;
-    case KEY_NEXTSONG: case KEY_REWIND: return EV_KEY_PREV;
+    case KEY_PREVIOUSSONG: case KEY_FASTFORWARD: return EV_KEY_PREV;
+    case KEY_NEXTSONG: case KEY_REWIND: return EV_KEY_NEXT;
     case KEY_RIGHT: case KEY_VOLUMEUP: return EV_VOL_UP;
     case KEY_LEFT: case KEY_VOLUMEDOWN: return EV_VOL_DOWN;
     }
