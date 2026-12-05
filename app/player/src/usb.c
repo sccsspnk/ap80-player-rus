@@ -58,11 +58,11 @@ int usb_storage_enter(char *msg, int n) {
         if (errno == EINVAL) break;                  // not mounted
         usleep(200000);
     }
-    if (tries > 15) { snprintf(msg, n, "SD card is busy (%s)", strerror(errno)); return -1; }
+    if (tries > 15) { snprintf(msg, n, "SD-карта занята (%s)", strerror(errno)); return -1; }
     clear_exfat_dirty();
     gadget("mass_storage,adb");
     if (write_str(LUN_FILE, SD_DISK) && write_str(LUN_FILE, SD_PART)) {
-        snprintf(msg, n, "Cannot export SD card");
+        snprintf(msg, n, "Не удалось открыть SD-карту");
         gadget("adb");
         mount(SD_PART, SD_MOUNT, SD_FSTYPE, MS_RELATIME, SD_OPTS);
         return -1;
@@ -87,6 +87,6 @@ int usb_storage_exit(char *msg, int n) {
         if (rc && errno == EBUSY) { rc = 0; break; }  // already mounted
         if (rc) usleep(300000);
     }
-    if (rc) { snprintf(msg, n, "Cannot mount SD card (%s)", strerror(errno)); return -1; }
+    if (rc) { snprintf(msg, n, "Не удалось смонтировать SD-карту (%s)", strerror(errno)); return -1; }
     return 0;
 }

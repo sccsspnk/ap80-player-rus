@@ -112,7 +112,7 @@ static void do_scan(void) {
         snprintf(d->name, sizeof d->name, "%s", name[0] && strcmp(name, "n/a") ? name : mac);
     }
     S.scanning = 0;
-    snprintf(S.msg, sizeof S.msg, "%s", S.nfound ? "" : "No new devices found. Is the device in pairing mode?");
+    snprintf(S.msg, sizeof S.msg, "%s", S.nfound ? "" : "Новых устройств не найдено. Устройство в режиме сопряжения?");
     changed(); pthread_mutex_unlock(&lk);
 }
 
@@ -128,7 +128,7 @@ static void do_pair(const char *mac) {
     S.pairing[0] = 0; changed(); pthread_mutex_unlock(&lk);
     if (ok) {   // trusted devices may connect to us on their own (headphones do when switched on)
         snprintf(cmd, sizeof cmd, "/usr/bin/bt-device --set %s Trusted 1", mac); run(cmd, NULL, 0);
-    } else set_msg("Pairing failed. Put the device in pairing mode and try again.");
+    } else set_msg("Сопряжение не удалось. Переведите устройство в режим сопряжения и попробуйте снова.");
 }
 
 static void write_silence(int fd, int frames) {

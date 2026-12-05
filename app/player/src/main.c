@@ -46,12 +46,12 @@ static struct {
 } cfg = { 25, 100, 120, 2, 0, 0, 0, ROT_PORTRAIT, 0, 1, MUSIC_ROOT, "", 0, "", 0, 0, 60, "", "", 1 };
 
 static const int timeouts[] = { 15, 30, 60, 120, 300, 0 };
-static const char *timeout_names[] = { "15 s", "30 s", "1 min", "2 min", "5 min", "Never" };
+static const char *timeout_names[] = { "15 s", "30 s", "1 мин", "2 мин", "5 мин", "Никогда" };
 static const int autooff_min[] = { 5, 10, 15, 30, 60, 0 };   // power off after this long with nothing played or touched
-static const char *autooff_names[] = { "5 min", "10 min", "15 min", "30 min", "1 hour", "Never" };
-static const char *orient_names[] = { "Portrait", "Landscape", "Portrait, upside down", "Landscape, flipped" };
-static const char *filter_names[] = { "Linear phase fast", "Linear phase slow", "Minimum phase fast", "Minimum phase slow",
-                                      "Apodizing fast", "Apodizing slow", "Corrected min. fast", "Brick wall" };
+static const char *autooff_names[] = { "5 мин", "10 мин", "15 мин", "30 мин", "1 час", "Никогда" };
+static const char *orient_names[] = { "Портрет", "Альбом", "Портрет, вверх ногами", "Альбом, перевёрнутый" };
+static const char *filter_names[] = { "Линейная фаза, быстрый", "Линейная фаза, медленный", "Минимальная фаза, быстрый", "Минимальная фаза, медленный",
+                                      "Аподизирующий, быстрый", "Аподизирующий, медленный", "Испр. минимальная фаза", "Жёсткий срез" };
 
 static int usb_mode;          // 0 = normal, 1 = "connected to computer" prompt, 2 = SD card exported over USB
 static int usb_prompt_done;   // prompt already answered for this cable connection
@@ -111,7 +111,7 @@ typedef struct { char *name; int is_dir; } entry_t;
 static entry_t *ents; static int nents, has_audio_here, lib_gen;
 
 static int hidden(const char *n) {
-    return n[0] == '.' || !strcmp(n, "ap80dev") || !strcmp(n, "System Volume Information") || !strcmp(n, "$RECYCLE.BIN") || !strcmp(n, "LOST.DIR");
+    return n[0] == '.' || !strcmp(n, "ap80dev") || !strcmp(n, "book") || !strcmp(n, "screensavers") || !strcmp(n, "System Volume Information") || !strcmp(n, "$RECYCLE.BIN") || !strcmp(n, "LOST.DIR");
 }
 static int ent_cmp(const void *a, const void *b) {
     const entry_t *x = a, *y = b;
@@ -193,7 +193,7 @@ typedef struct { int x, y, w, h, id, arg; } button_t;
 static button_t buttons[128]; static int nbuttons;
 enum { B_NONE, B_BACK_DIR, B_PLAY_ALL, B_ENTRY, B_TAB, B_PLAYPAUSE, B_NEXT, B_PREV,
        B_SEEK, B_SET_DEC, B_SET_INC, B_SET_CYCLE, B_STOCK, B_POWEROFF, B_USB_STORAGE, B_USB_CHARGE, B_USB_DONE,
-       B_BT_BACK, B_BT_POWER, B_BT_DEV, B_BT_FORGET, B_BT_SCAN, B_BT_FOUND };
+       B_BT_BACK, B_BT_POWER, B_BT_DEV, B_BT_FORGET, B_BT_SCAN, B_BT_FOUND, B_ADB };
 enum { S_BT, S_TEXTSIZE, S_BRIGHT, S_TIMEOUT, S_AUTOOFF, S_AUTOROT, S_ORIENT, S_MAXVOL, S_VOLSTEP, S_FILTER, S_RESUME };
 
 static long now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000L + t.tv_nsec / 1000000; }
@@ -280,7 +280,7 @@ static void draw_status_bar(void) {
     if (out_bt && right - x > 30) {
         snprintf(s, sizeof s, "BT %s", cfg.bt_name[0] ? cfg.bt_name : "headphones");
         gfx_text(FONT_REG, 17, x, vc(17, cy), right - x, bt_connected(cfg.bt_mac) ? C_ACCENT : C_DIM, s);
-    } else if (!headset && right - x > 30) gfx_text(FONT_REG, 17, x, vc(17, cy), right - x, C_ACCENT, "no headphones");
+    } else if (!headset && right - x > 30) gfx_text(FONT_REG, 17, x, vc(17, cy), right - x, C_ACCENT, "нет наушников");
     gfx_set_text_scale(o);
 }
 
@@ -290,7 +290,7 @@ static void draw_tray(void) {
     int th = tray_h(), y = gfx_h - th, w = gfx_w / 3, lh = LH(FONT_BOLD, 19);
     gfx_rect(0, y, gfx_w, th, C_PANEL);
     gfx_rect(0, y, gfx_w, 1, C_LINE);
-    static const char *labels[] = { "Library", "Player", "Settings" };
+    static const char *labels[] = { "Библиотека", "Плеер", "Настройки" };
     for (int i = 0; i < 3; i++) {
         int x = i * w, active = screen == i, cx = x + w / 2;
         uint32_t c = active ? C_ACCENT : C_DIM;
@@ -340,7 +340,7 @@ static void lib_layout(int at_root) {
     for (int r = 0; r < rows; r++) {
         row_top[r] = y;
         int lines = 1;
-        if (r == 0) lines = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, has_audio_here || at_root ? "Play all" : "Play all (with subfolders)");
+        if (r == 0) lines = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, has_audio_here || at_root ? "Играть всё" : "Играть всё (с подпапками)");
         else {
             entry_t *e = &ents[r - 1]; char name[512]; snprintf(name, sizeof name, "%s", e->name);
             if (!e->is_dir) strip_ext(name);
@@ -359,7 +359,7 @@ static void draw_library(void) {
     int hh = LH(FONT_BOLD, 24) + 26; if (hh < 60) hh = 60;
     int tx = 18;
     if (!at_root) { draw_chevron_left(14, top + hh / 2, 26, C_ACCENT, C_BG); add_button(0, top, 80, hh, B_BACK_DIR, 0); tx = 52; }
-    text_vc(FONT_BOLD, 24, tx, top + hh / 2, gfx_w - tx - 14, C_TEXT, at_root ? "Library" : base_name(cfg.browse));
+    text_vc(FONT_BOLD, 24, tx, top + hh / 2, gfx_w - tx - 14, C_TEXT, at_root ? "Библиотека" : base_name(cfg.browse));
     gfx_rect(0, top + hh - 1, gfx_w, 1, C_LINE);
     int ly = top + hh, view = bot - ly;
     int rows = nents + (nents ? 1 : 0);
@@ -367,7 +367,7 @@ static void draw_library(void) {
     content_h[SCR_LIBRARY] = row_top[rows];
     finish_scroll(SCR_LIBRARY, ly, view);
     gfx_clip(0, ly, gfx_w - 8, view);
-    if (!nents) gfx_text_wrap(FONT_REG, 21, 20, ly + 30, gfx_w - 40, 3, C_DIM, "No music in this folder");
+    if (!nents) gfx_text_wrap(FONT_REG, 21, 20, ly + 30, gfx_w - 40, 3, C_DIM, "В этой папке нет музыки");
     int nlh = LH(FONT_REG, NAME_PX);
     for (int r = 0; r < rows; r++) {
         int y = ly + row_top[r] - scroll[SCR_LIBRARY], rh = row_top[r + 1] - row_top[r];
@@ -375,7 +375,7 @@ static void draw_library(void) {
         if (y > bot) break;
         int id = r == 0 ? B_PLAY_ALL : B_ENTRY, arg = r - 1, mid = y + rh / 2;
         if (r == 0) {
-            const char *label = has_audio_here || at_root ? "Play all" : "Play all (with subfolders)";
+            const char *label = has_audio_here || at_root ? "Играть всё" : "Играть всё (с подпапками)";
             int n = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, label);
             gfx_circle(36, mid, 20, C_ACCENT); draw_play_icon(38, mid, 16, C_BG);
             gfx_text_wrap(FONT_BOLD, NAME_PX, LIST_X, vc(NAME_PX, mid) - (n - 1) * nlh / 2, gfx_w - LIST_X - 20, 2, C_ACCENT, label);
@@ -408,8 +408,8 @@ static void draw_player(void) {
     int top = content_y(), bot = content_bottom(), land = landscape(), m = 20, w = gfx_w - 2 * m;
     if (!st.has_queue) {
         int y = top + 30;
-        y += gfx_text_wrap(FONT_BOLD, 26, m, y, w, 2, C_TEXT, "Nothing is playing") * LH(FONT_BOLD, 26) + 12;
-        gfx_text_wrap(FONT_REG, 21, m, y, w, 4, C_DIM, "Pick a song or a folder in the Library.");
+        y += gfx_text_wrap(FONT_BOLD, 26, m, y, w, 2, C_TEXT, "Ничего не играет") * LH(FONT_BOLD, 26) + 12;
+        gfx_text_wrap(FONT_REG, 21, m, y, w, 4, C_DIM, "Выберите песню или папку в библиотеке.");
         return;
     }
     // bottom-up: controls, seek bar, format line
@@ -435,7 +435,7 @@ static void draw_player(void) {
     gfx_text(FONT_BOLD, 19, m + w - gfx_text_w(FONT_BOLD, 19, t2), py + 16, 0, C_DIM, t2);
 
     char info[96];
-    if (st.rate) snprintf(info, sizeof info, "%d / %d   \xc2\xb7   %s %.1f kHz %d bit", st.index + 1, st.count, st.format, st.rate / 1000.0, st.bits);
+    if (st.rate) snprintf(info, sizeof info, "%d / %d   ·   %s %.1f кГц %d бит", st.index + 1, st.count, st.format, st.rate / 1000.0, st.bits);
     else snprintf(info, sizeof info, "%d / %d", st.index + 1, st.count);
     int tpx = land ? 26 : 30, spx = land ? 20 : 22, y = top + (land ? 10 : 18);
     // The format line (and an error) go above the seek bar if the title still fits above them.
@@ -466,7 +466,26 @@ static void draw_player(void) {
 }
 
 static const int text_sizes[] = { 100, 125, 150, 175 };
-static const char *text_size_names[] = { "Normal", "Large", "Larger", "Largest" };
+static const char *text_size_names[] = { "Обычный", "Крупный", "Больше", "Самый крупный" };
+
+static int  adb_cached = -1;
+static long adb_checked = 0;
+static int adb_running(void) {
+    long t = now_ms();
+    if (adb_cached < 0 || t - adb_checked > 3000) {
+        adb_cached  = system("pidof adbd >/dev/null 2>&1") == 0;
+        adb_checked = t;
+    }
+    return adb_cached;
+}
+static void adb_toggle(void) {
+    int running = adb_running();
+    int rc = system(running ? "/etc/init.d/K90adb stop" : "/etc/init.d/K90adb start");
+    adb_cached = -1;
+    show_toast(rc == 0 ? (running ? "ADB выключен" : "ADB включён")
+                       : "Не удалось изменить ADB");
+    dirty = 1;
+}
 
 #define LABEL_PX 22
 #define VALUE_PX 20
@@ -476,9 +495,9 @@ static void draw_settings(void) {
     int top = content_y(), bot = content_bottom(), view = bot - top;
     char v[64];
     struct { const char *label; int kind, id; } rows[] = {   // kind 1 = -/+, 0 = tap to change
-        { "Bluetooth", 0, S_BT }, { "Text size", 0, S_TEXTSIZE }, { "Brightness", 1, S_BRIGHT }, { "Screen off after", 0, S_TIMEOUT }, { "Auto power off", 0, S_AUTOOFF },
-        { "Auto-rotate", 0, S_AUTOROT }, { "Orientation", 0, S_ORIENT }, { "Max volume", 1, S_MAXVOL }, { "Volume step", 0, S_VOLSTEP },
-        { "DAC filter", 0, S_FILTER }, { "On start", 0, S_RESUME },
+        { "Bluetooth", 0, S_BT }, { "Размер текста", 0, S_TEXTSIZE }, { "Яркость", 1, S_BRIGHT }, { "Экран погаснет через", 0, S_TIMEOUT }, { "Автовыключение", 0, S_AUTOOFF },
+        { "Автоповорот", 0, S_AUTOROT }, { "Ориентация", 0, S_ORIENT }, { "Макс. громкость", 1, S_MAXVOL }, { "Шаг громкости", 0, S_VOLSTEP },
+        { "Фильтр ЦАП", 0, S_FILTER }, { "При запуске", 0, S_RESUME },
     };
     int nrows = sizeof rows / sizeof rows[0], m = 18, bw = gfx_w - 2 * m;
     int llh = LH(FONT_REG, LABEL_PX), vlh = LH(FONT_BOLD, VALUE_PX);
@@ -492,17 +511,17 @@ static void draw_settings(void) {
         for (int i = 0; i < nrows; i++) {
             int dim = 0;
             switch (rows[i].id) {
-            case S_BT: snprintf(v, sizeof v, "%s \xe2\x80\xba", !cfg.bt_on ? "Off" : cfg.bt_mac[0] ? cfg.bt_name : "On"); break;
+            case S_BT: snprintf(v, sizeof v, "%s \xe2\x80\xba", !cfg.bt_on ? "Выкл" : cfg.bt_mac[0] ? cfg.bt_name : "Вкл"); break;
             case S_TEXTSIZE: snprintf(v, sizeof v, "%s", text_size_names[cfg.text_size]); break;
             case S_BRIGHT: snprintf(v, sizeof v, "%d%%", cfg.brightness * 100 / 255); break;
             case S_TIMEOUT: snprintf(v, sizeof v, "%s", timeout_names[cfg.timeout_idx]); break;
             case S_AUTOOFF: snprintf(v, sizeof v, "%s", autooff_names[cfg.autooff_idx]); break;
-            case S_AUTOROT: snprintf(v, sizeof v, "%s", cfg.auto_rotate ? "On" : "Off"); break;
+            case S_AUTOROT: snprintf(v, sizeof v, "%s", cfg.auto_rotate ? "Вкл" : "Выкл"); break;
             case S_ORIENT: snprintf(v, sizeof v, "%s", orient_names[cfg.auto_rotate ? gfx_rotation() : cfg.orientation]); dim = cfg.auto_rotate; break;
             case S_FILTER: snprintf(v, sizeof v, "%s", filter_names[cfg.filter]); break;
             case S_MAXVOL: snprintf(v, sizeof v, "%d", cfg.max_volume); break;
-            case S_VOLSTEP: snprintf(v, sizeof v, "%d per click", cfg.vol_step); break;
-            case S_RESUME: snprintf(v, sizeof v, "%s", cfg.resume_play ? "Resume playing" : "Paused"); break;
+            case S_VOLSTEP: snprintf(v, sizeof v, "%d за щелчок", cfg.vol_step); break;
+            case S_RESUME: snprintf(v, sizeof v, "%s", cfg.resume_play ? "Продолжить воспроизведение" : "Пауза"); break;
             }
             int kind = rows[i].kind;
             int lw = gfx_text_w(FONT_REG, LABEL_PX, rows[i].label), vw = gfx_text_w(FONT_BOLD, VALUE_PX, v);
@@ -533,9 +552,15 @@ static void draw_settings(void) {
         y += 14;
         int usb = usb_host_connected();
         y += big_button(m, y, bw, usb ? C_ACCENT : C_PANEL, usb ? FONT_BOLD : FONT_REG, usb ? C_BG : C_TEXT,
-                        usb ? "USB storage (copy music)" : "Switch to stock player", usb ? B_USB_STORAGE : B_STOCK, pass) + 14;
-        y += big_button(m, y, bw, C_PANEL, FONT_REG, 0xff6a6a, "Power off  (or hold power)", B_POWEROFF, pass) + 14;
-        if (pass) gfx_text(FONT_REG, 16, m, y + 6, 0, C_DIM, "ap80player " VERSION);
+                        usb ? "USB-накопитель (копировать музыку)" : "Вернуться к штатному плееру", usb ? B_USB_STORAGE : B_STOCK, pass) + 14;
+        int adb = adb_running();
+        char adb_label[96];
+        snprintf(adb_label, sizeof adb_label, "ADB: %s (нажмите, чтобы %s)",
+                 adb ? "включён" : "выключен",
+                 adb ? "выключить" : "включить");
+        y += big_button(m, y, bw, C_PANEL, FONT_REG, C_TEXT, adb_label, B_ADB, pass) + 14;
+        y += big_button(m, y, bw, C_PANEL, FONT_REG, 0xff6a6a, "Выключить (или удерживать питание)", B_POWEROFF, pass) + 14;
+        // if (pass) gfx_text(FONT_REG, 16, m, y + 6, 0, C_DIM, "ap80player " VERSION);
         y += LH(FONT_REG, 16) + 20;
         if (!pass) content_h[SCR_SETTINGS] = y - y0;
     }
@@ -578,33 +603,33 @@ static void draw_bt_page(void) {
     for (int pass = 0; pass < 2; pass++) {
         if (pass) { finish_scroll(SCR_SETTINGS, ly, view); gfx_clip(0, ly, gfx_w - 8, view); }
         y = y0 = ly - scroll[SCR_SETTINGS];
-        y += bt_row(y, pass, "Bluetooth", NULL, C_TEXT, B_BT_POWER, 0, cfg.bt_on ? "On" : "Off", cfg.bt_on ? C_ACCENT : C_DIM, B_BT_POWER);
-        if (!cfg.bt_on) y += bt_note(y, pass, C_DIM, "Turn on to play to Bluetooth headphones, speakers or a car.");
-        else if (!bts.powered) y += bt_note(y, pass, C_DIM, "Turning on\xe2\x80\xa6");
+        y += bt_row(y, pass, "Bluetooth", NULL, C_TEXT, B_BT_POWER, 0, cfg.bt_on ? "Вкл" : "Выкл", cfg.bt_on ? C_ACCENT : C_DIM, B_BT_POWER);
+        if (!cfg.bt_on) y += bt_note(y, pass, C_DIM, "Включите, чтобы играть на Bluetooth-наушники, колонки или в автомобиль.");
+        else if (!bts.powered) y += bt_note(y, pass, C_DIM, "Включение\xe2\x80\xa6");
         else {
-            y += bt_section(y, pass, "Paired devices");
+            y += bt_section(y, pass, "Сопряжённые устройства");
             for (int i = 0; i < bts.npaired; i++) {
                 bt_dev_t *d = &bts.paired[i];
                 int sel = !strcasecmp(d->mac, cfg.bt_mac), armed = forget_armed == i && t < forget_until;
-                const char *sub = sel ? (d->connected ? (headset ? "Connected \xc2\xb7 headphone jack in use" : "Connected \xc2\xb7 playing here")
-                                                      : "Connects when you press play")
-                                      : (d->connected ? "Connected \xc2\xb7 tap to use" : "Tap to use");
+                const char *sub = sel ? (d->connected ? (headset ? "Подключено · разъём для наушников занят" : "Подключено · играет здесь")
+                                                      : "Подключится по нажатию «Играть»")
+                                      : (d->connected ? "Подключено · нажмите, чтобы выбрать" : "Нажмите, чтобы выбрать");
                 y += bt_row(y, pass, d->name, sub, sel ? C_ACCENT : C_TEXT, B_BT_DEV, i,
-                            armed ? "Forget?" : "Forget", armed ? 0xff6a6a : C_DIM, B_BT_FORGET);
+                            armed ? "Забыть?" : "Забыть", armed ? 0xff6a6a : C_DIM, B_BT_FORGET);
             }
-            if (!bts.npaired) y += bt_note(y, pass, C_DIM, "No paired devices yet.");
+            if (!bts.npaired) y += bt_note(y, pass, C_DIM, "Сопряжённых устройств пока нет.");
             y += 14;
             y += big_button(m, y, gfx_w - 2 * m, C_PANEL, FONT_REG, bts.scanning ? C_DIM : C_TEXT,
-                            bts.scanning ? "Scanning\xe2\x80\xa6" : "Scan for new devices", bts.scanning ? B_NONE : B_BT_SCAN, pass) + 6;
+                            bts.scanning ? "Поискâ¦" : "Поиск новых устройств", bts.scanning ? B_NONE : B_BT_SCAN, pass) + 6;
             if (bts.nfound) {
-                y += bt_section(y, pass, "Found \xc2\xb7 tap to pair");
+                y += bt_section(y, pass, "Найдено · нажмите для сопряжения");
                 for (int i = 0; i < bts.nfound; i++) {
                     bt_dev_t *d = &bts.found[i];
-                    y += bt_row(y, pass, d->name, !strcasecmp(bts.pairing, d->mac) ? "Pairing\xe2\x80\xa6" : d->mac, C_TEXT, B_BT_FOUND, i, NULL, 0, 0);
+                    y += bt_row(y, pass, d->name, !strcasecmp(bts.pairing, d->mac) ? "Сопряжениеâ¦" : d->mac, C_TEXT, B_BT_FOUND, i, NULL, 0, 0);
                 }
             }
             if (bts.msg[0]) y += bt_note(y, pass, 0xff6a6a, bts.msg);
-            y += bt_note(y, pass, C_DIM, "To add headphones, put them in pairing mode and scan. The headphone jack is used whenever something is plugged into it.");
+            y += bt_note(y, pass, C_DIM, "Чтобы добавить наушники, переведите их в режим сопряжения и запустите поиск. Разъём для наушников используется, когда в него что-то вставлено.");
         }
         y += 10;
         if (!pass) content_h[SCR_SETTINGS] = y - y0;
@@ -620,22 +645,22 @@ static void draw_bt_page(void) {
 static void draw_usb_prompt(void) {
     int top = content_y(), m = 20, w = gfx_w - 2 * m, land = landscape();
     int y = top + (land ? 14 : 34);
-    y += gfx_text_wrap(FONT_BOLD, 26, m, y, w, 2, C_TEXT, "Connected to computer") * LH(FONT_BOLD, 26) + 10;
-    y += gfx_text_wrap(FONT_REG, 20, m, y, w, 5, C_DIM, "Use USB storage to copy music to the SD card. Playback stops while the card is connected.") * LH(FONT_REG, 20) + 16;
+    y += gfx_text_wrap(FONT_BOLD, 26, m, y, w, 2, C_TEXT, "Подключено к компьютеру") * LH(FONT_BOLD, 26) + 10;
+    y += gfx_text_wrap(FONT_REG, 20, m, y, w, 5, C_DIM, "Используйте USB-накопитель, чтобы копировать музыку на SD-карту. Воспроизведение остановится, пока карта подключена.") * LH(FONT_REG, 20) + 16;
     int bh = LH(FONT_BOLD, 24) + 34; if (bh < (land ? 60 : 72)) bh = land ? 60 : 72;
     if (land) {
         int bw = (w - 16) / 2;
         if (y + bh > gfx_h - 8) y = gfx_h - 8 - bh;
-        gfx_rrect(m, y, bw, bh, 14, C_ACCENT); text_center(FONT_BOLD, 23, m + bw / 2, y + bh / 2, bw - 16, C_BG, "USB storage");
+        gfx_rrect(m, y, bw, bh, 14, C_ACCENT); text_center(FONT_BOLD, 23, m + bw / 2, y + bh / 2, bw - 16, C_BG, "USB-накопитель");
         add_button(m, y, bw, bh, B_USB_STORAGE, 0);
-        gfx_rrect(m + bw + 16, y, bw, bh, 14, C_PANEL); text_center(FONT_BOLD, 23, m + bw + 16 + bw / 2, y + bh / 2, bw - 16, C_TEXT, "Just charge");
+        gfx_rrect(m, y, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 24, gfx_w / 2, y + bh / 2, w - 16, C_TEXT, "Только зарядка");
         add_button(m + bw + 16, y, bw, bh, B_USB_CHARGE, 0);
     } else {
         if (y + 2 * bh + 16 > gfx_h - 12) y = gfx_h - 12 - 2 * bh - 16;
-        gfx_rrect(m, y, w, bh, 14, C_ACCENT); text_center(FONT_BOLD, 24, gfx_w / 2, y + bh / 2, w - 16, C_BG, "USB storage");
+        gfx_rrect(m, y, w, bh, 14, C_ACCENT); text_center(FONT_BOLD, 24, gfx_w / 2, y + bh / 2, w - 16, C_BG, "USB-накопитель");
         add_button(m, y, w, bh, B_USB_STORAGE, 0);
         y += bh + 16;
-        gfx_rrect(m, y, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 24, gfx_w / 2, y + bh / 2, w - 16, C_TEXT, "Just charge");
+        gfx_rrect(m, y, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 24, gfx_w / 2, y + bh / 2, w - 16, C_TEXT, "Только зарядка");
         add_button(m, y, w, bh, B_USB_CHARGE, 0);
     }
 }
@@ -644,12 +669,12 @@ static void draw_usb_storage(void) {
     int bh = LH(FONT_BOLD, 24) + 30; if (bh < (land ? 56 : 68)) bh = land ? 56 : 68;
     int by = gfx_h - bh - (land ? 12 : 24), y = top + (land ? 12 : 28);
     gfx_clip(0, 0, gfx_w, by - 8);
-    y += gfx_text_wrap(FONT_BOLD, 26, m, y, w, 1, C_ACCENT, "USB storage") * LH(FONT_BOLD, 26) + 10;
+    y += gfx_text_wrap(FONT_BOLD, 26, m, y, w, 1, C_ACCENT, "USB-накопитель") * LH(FONT_BOLD, 26) + 10;
     y += gfx_text_wrap(FONT_REG, 20, m, y, w, 6, C_TEXT,
-        "The SD card is now a drive on your computer. Copy your music, then eject the drive on the computer or unplug the cable.") * LH(FONT_REG, 20) + 10;
-    gfx_text_wrap(FONT_REG, 18, m, y, w, 4, C_DIM, "The drive can take a few seconds to appear. Tap Done only after ejecting.");
+        "SD-карта теперь диск на компьютере. Скопируйте музыку, затем извлеките диск на компьютере или отключите кабель.") * LH(FONT_REG, 20) + 10;
+    gfx_text_wrap(FONT_REG, 18, m, y, w, 4, C_DIM, "Диск появится через несколько секунд. Нажмите «Готово» только после извлечения.");
     gfx_clip(0, 0, gfx_w, gfx_h);
-    gfx_rrect(m, by, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 24, gfx_w / 2, by + bh / 2, w - 16, C_TEXT, "Done");
+    gfx_rrect(m, by, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 24, gfx_w / 2, by + bh / 2, w - 16, C_TEXT, "Готово");
     add_button(m, by, w, bh, B_USB_DONE, 0);
 }
 
@@ -693,13 +718,13 @@ static void change_volume(int d) {
     int *pv = out_bt ? &cfg.bt_volume : &cfg.volume;
     int v = *pv + d; if (v < 0) v = 0; if (v > cfg.max_volume) v = cfg.max_volume;
     *pv = v; if (out_bt) audio_set_soft_volume(v); else hw_set_volume(v);
-    char s[32]; snprintf(s, sizeof s, v ? "Volume %d" : "Muted", v); if (screen_on) show_toast(s);
+    char s[32]; snprintf(s, sizeof s, v ? "Volume %d" : "Без звука", v); if (screen_on) show_toast(s);
 }
 static void enter_dir(const char *dir) { snprintf(cfg.browse, sizeof cfg.browse, "%s", dir); lib_load(cfg.browse); scroll[SCR_LIBRARY] = 0; dirty = 1; }
 
 static void power_off(void) {
     set_screen_on(1);
-    gfx_clear(C_BG); gfx_text(FONT_BOLD, 24, 90, 220, 0, C_TEXT, "Powering off\xe2\x80\xa6"); gfx_present();
+    gfx_clear(C_BG); gfx_text(FONT_BOLD, 24, 90, 220, 0, C_TEXT, "Выключение\xe2\x80\xa6"); gfx_present();
     audio_pause(); save_state(); audio_shutdown();
     sync(); sleep(1);
     hw_set_brightness(0);
@@ -710,6 +735,10 @@ static void power_off(void) {
 
 static void usb_enter(void) {
     char msg[128];
+    if (adb_running()) {
+        system("/etc/init.d/K90adb stop");
+        adb_cached = -1;
+    }
     save_state();
     audio_set_queue(NULL, 0, 0, 0, 0);                       // closes every file on the card
     for (int i = 0; i < 40 && !audio_files_closed(); i++) usleep(50000);
@@ -731,7 +760,11 @@ static void usb_leave(void) {
     if (!is_dir_path(cfg.browse)) snprintf(cfg.browse, sizeof cfg.browse, "%s", MUSIC_ROOT);
     lib_load(cfg.browse); scroll[SCR_LIBRARY] = 0;
     if (cfg.track[0] && access(cfg.track, R_OK) == 0) start_queue(cfg.queue_root, cfg.queue_recursive, cfg.track, cfg.pos, 0);
-    show_toast("SD card ready");
+    show_toast("SD-карта готова");
+    if (!adb_running()) {
+        system("/etc/init.d/K90adb start");
+        adb_cached = -1;
+    }
 }
 
 // ---------- orientation ----------
@@ -790,7 +823,7 @@ static void bt_tick(void) {
         if (!d->connected || !strcasecmp(d->mac, cfg.bt_mac)) continue;
         int was = 0;
         for (int j = 0; j < prev.npaired; j++) if (!strcasecmp(prev.paired[j].mac, d->mac)) was = prev.paired[j].connected;
-        if (!was) { bt_select(d->mac, d->name); char s[96]; snprintf(s, sizeof s, "%s connected", d->name); if (screen_on) show_toast(s); }
+        if (!was) { bt_select(d->mac, d->name); char s[96]; snprintf(s, sizeof s, "%s подключён", d->name); if (screen_on) show_toast(s); }
     }
     const char *name = cfg.bt_mac[0] ? bt_name(&bts, cfg.bt_mac) : NULL;
     if (name && strcmp(name, cfg.bt_name)) { snprintf(cfg.bt_name, sizeof cfg.bt_name, "%s", name); save_state(); }
@@ -864,7 +897,7 @@ static void on_button(button_t *b, int tx) {
         if (b->arg == SCR_SETTINGS && screen == SCR_SETTINGS && settings_page) { settings_page = 0; scroll[SCR_SETTINGS] = 0; }
         screen = b->arg; dirty = 1; break;
     case B_PLAY_ALL:
-        if (start_queue(cfg.browse, 1, NULL, 0, 1)) show_toast("No music here");
+        if (start_queue(cfg.browse, 1, NULL, 0, 1)) show_toast("Здесь нет музыки");
         else { screen = SCR_PLAYER; save_state(); }
         dirty = 1; break;
     case B_ENTRY: {
@@ -887,6 +920,7 @@ static void on_button(button_t *b, int tx) {
     case B_USB_STORAGE: usb_enter(); break;
     case B_USB_CHARGE: usb_mode = 0; usb_prompt_done = 1; dirty = 1; break;
     case B_USB_DONE: usb_leave(); break;
+    case B_ADB: adb_toggle(); break;
     case B_BT_BACK: case B_BT_POWER: case B_BT_DEV: case B_BT_FORGET: case B_BT_SCAN: case B_BT_FOUND: bt_button(b); break;
     }
 }
@@ -1025,7 +1059,7 @@ int main(int argc, char **argv) {
         if (t - last_tick >= 500) {
             last_tick = t;
             int hs = hw_headset();
-            if (hs != headset) { headset = hs; dirty = 1; if (!hs) { audio_pause(); show_toast("Headphones unplugged"); } update_output(); }
+            if (hs != headset) { headset = hs; dirty = 1; if (!hs) { audio_pause(); show_toast("Наушники отключены"); } update_output(); }
             if (forget_armed >= 0 && t > forget_until) { forget_armed = -1; dirty = 1; }
             if (usb_mode == 2) { if (usb_storage_done()) usb_leave(); }
             else if (!usb_power()) { usb_prompt_done = 0; if (usb_mode == 1) { usb_mode = 0; dirty = 1; } }

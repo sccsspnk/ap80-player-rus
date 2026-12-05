@@ -198,7 +198,7 @@ static int pcm_ensure(unsigned rate, const char *bt) {
     if (bt[0]) {
         if (amp_on) { hw_set_output(0); amp_on = 0; }
         bt_pid = bt_aplay(bt, rate, &bt_fd);
-        if (bt_pid < 0) { bt_fd = -1; snprintf(err, sizeof err, "Bluetooth output error"); err_output = 1; return -1; }
+        if (bt_pid < 0) { bt_fd = -1; snprintf(err, sizeof err, "Ошибка вывода Bluetooth"); err_output = 1; return -1; }
         snprintf(bt_out, sizeof bt_out, "%s", bt); pcm_rate = rate; return 0;
     }
     bt_out[0] = 0;
@@ -273,7 +273,7 @@ static void *worker(void *arg) {
         pthread_mutex_lock(&lk);
         last_active = mono_s();
         if (!ok) {
-            if (!err_output) { snprintf(err, sizeof err, "Bluetooth device not reachable"); err_output = 1; }
+            if (!err_output) { snprintf(err, sizeof err, "Устройство Bluetooth недоступно"); err_output = 1; }
             playing = 0; continue;
         }
         if (err_output) { err[0] = 0; err_output = 0; }
