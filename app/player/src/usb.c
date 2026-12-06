@@ -108,13 +108,14 @@ int usb_dac_enter(char *msg, int n) {
     write_str(CHG_CURR_MAX, "0");
     write_str(GADGET "/enable", "0");
     write_str("/sys/class/android_usb/f_uac_sa/dsd_native_enable", "0");
+    write_str("/sys/class/android_usb/f_uac_sa/string_assoc", "AP80 Pro X");
     write_str(GADGET "/bDeviceClass", "239");
     write_str(GADGET "/bDeviceSubClass", "2");
     write_str(GADGET "/bDeviceProtocol", "1");
     write_str(GADGET "/idVendor", "C502");
     write_str(GADGET "/idProduct", "0072");
     write_str(GADGET "/iManufacturer", "Hidizs");
-    write_str(GADGET "/iProduct", "AP80 Pro");
+    write_str(GADGET "/iProduct", "AP80 Pro X");
     write_str(GADGET "/functions", "uac_sa,hid");
     if (write_str(GADGET "/enable", "1")) {
         snprintf(msg, n, "Не удалось включить USB-ЦАП");

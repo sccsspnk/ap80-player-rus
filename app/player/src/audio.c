@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "eq.h"
 #include "hw.h"
 #include "bt.h"
 #include "ffdec.h"
@@ -208,7 +209,55 @@ static void pcm_release(void) {
         int st; waitpid(bt_pid, &st, 0);
     }
 }
-static int pcm_ensure(unsigned rate, const char *bt, int target_port) {
+// static int pcm_ensure(unsigned rate, const char *bt, int target_port) {
+//     if (bt[0]) {
+//         if ((pcm || bt_fd >= 0) && pcm_rate == rate && !strcmp(bt, bt_out)) return 0;
+//         pcm_release();
+//         if (cur_port) { hw_set_output(HW_OUT_OFF); cur_port = 0; }
+//         bt_pid = bt_aplay(bt, rate, &bt_fd);
+//         if (bt_pid < 0) {
+//             bt_fd = -1;
+//             snprintf(err, sizeof err, "Ошибка вывода Bluetooth");
+//             err_output = 1;
+//             return -1;
+//         }
+//         snprintf(bt_out, sizeof bt_out, "%s", bt);
+//         pcm_rate = rate;
+//         return 0;
+//     }
+
+//     if (pcm && pcm_rate == rate && !bt_out[0]) {
+//         if (cur_port != target_port) {
+//             hw_set_output(target_port);
+//             cur_port = target_port;
+//         }
+//         return 0;
+//     }
+
+//     pcm_release();
+//     bt_out[0] = 0;
+//     if (cur_port != target_port) {
+//         hw_set_output(target_port);
+//         cur_port = target_port;
+//         usleep(30000);
+//     }
+
+//     struct pcm_config cfg = {
+//         .channels = 2, .rate = rate, .period_size = PERIOD_FRAMES,
+//         .period_count = PERIOD_COUNT, .format = PCM_FORMAT_S24_LE
+//     };
+//     pcm = pcm_open(0, 0, PCM_OUT, &cfg);
+//     if (!pcm || !pcm_is_ready(pcm)) {
+//         snprintf(err, sizeof err, "Audio output error: %s", pcm ? pcm_get_error(pcm) : "open");
+//         fprintf(stderr, "%s\n", err);
+//         err_output = 1;
+//         pcm_release();
+//         return -1;
+//     }
+//     pcm_rate = rate;
+//     return 0;
+// }
+static int pcm_ensure(unsigned rate, const char *bt, int target_port, unsigned period_frames) {
     if (bt[0]) {
         if ((pcm || bt_fd >= 0) && pcm_rate == rate && !strcmp(bt, bt_out)) return 0;
         pcm_release();
@@ -224,15 +273,10 @@ static int pcm_ensure(unsigned rate, const char *bt, int target_port) {
         pcm_rate = rate;
         return 0;
     }
-
     if (pcm && pcm_rate == rate && !bt_out[0]) {
-        if (cur_port != target_port) {
-            hw_set_output(target_port);
-            cur_port = target_port;
-        }
+        if (cur_port != target_port) { hw_set_output(target_port); cur_port = target_port; }
         return 0;
     }
-
     pcm_release();
     bt_out[0] = 0;
     if (cur_port != target_port) {
@@ -240,10 +284,12 @@ static int pcm_ensure(unsigned rate, const char *bt, int target_port) {
         cur_port = target_port;
         usleep(30000);
     }
-
     struct pcm_config cfg = {
-        .channels = 2, .rate = rate, .period_size = PERIOD_FRAMES,
-        .period_count = PERIOD_COUNT, .format = PCM_FORMAT_S24_LE
+        .channels = 2,
+        .rate = rate,
+        .period_size = period_frames,
+        .period_count = PERIOD_COUNT,
+        .format = PCM_FORMAT_S24_LE
     };
     pcm = pcm_open(0, 0, PCM_OUT, &cfg);
     if (!pcm || !pcm_is_ready(pcm)) {
@@ -257,6 +303,7 @@ static int pcm_ensure(unsigned rate, const char *bt, int target_port) {
     return 0;
 }
 static int out_write(int32_t *buf, int n) {
+    eq_process(buf, n, pcm_rate);
     if (pcm) {
         if (pcm_writei(pcm, buf, n) >= 0) return 0;
         fprintf(stderr, "pcm_writei: %s\n", pcm_get_error(pcm)); pcm_release(); return 0;   // reopened on the next period
@@ -277,33 +324,99 @@ static int out_write(int32_t *buf, int n) {
     return 0;
 }
 
-static unsigned parse_uac_rate(const uint32_t *info, int words, unsigned cur) {
-    static const unsigned valid[] = { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
-    for (int i = 0; i < words; i++) {
-        for (int j = 0; j < 8; j++) {
-            if (info[i] == valid[j]) return valid[j];
-        }
-    }
-    return cur ? cur : 48000;
-}
+// static unsigned parse_uac_rate(const uint32_t *info, int words, unsigned cur) {
+//     static const unsigned valid[] = { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
+//     for (int i = 0; i < words; i++) {
+//         for (int j = 0; j < 8; j++) {
+//             if (info[i] == valid[j]) return valid[j];
+//         }
+//     }
+//     return cur ? cur : 48000;
+// }
+
+// static void run_usb_dac(void) {
+//     int ufd = -1;
+//     for (int i = 0; i < 30 && ufd < 0; i++) {
+//         ufd = open("/dev/uac_sa", O_RDWR);
+//         if (ufd < 0) usleep(100000);
+//     }
+//     if (ufd < 0) return;
+
+//     uint64_t prep[32] = { 0 };
+//     ioctl(ufd, 2, prep); // FIGETBSZ (prepare)
+
+//     static int32_t raw[960 * 2]; // static: выровнено по 4 байтам и не нагружает стек потока
+//     uint64_t info[32] = { 0 };
+//     uint64_t start_arg[32] = { 0 };
+
+//     unsigned rate = 48000;
+//     int prepared = 0;
+
+//     for (;;) {
+//         pthread_mutex_lock(&lk);
+//         int active = usb_dac_on && !quit;
+//         pthread_mutex_unlock(&lk);
+//         if (!active) break;
+
+//         memset(info, 0, sizeof info);
+//         if (ioctl(ufd, 0, info) == 0) {
+//             unsigned r = parse_uac_rate((const uint32_t *)info, 64, rate);
+//             if (r != rate || !prepared) {
+//                 rate = r;
+//                 usb_dac_rate = rate;
+//                 ioctl(ufd, 1, start_arg); // FIBMAP (start stream)
+//                 prepared = 1;
+//             }
+//         }
+
+//         int target_port = hw_detect_wired_port();
+//         if (pcm_ensure(rate, "", target_port) != 0) {
+//             usleep(50000);
+//             continue;
+//         }
+
+//         int rd = read(ufd, raw, sizeof raw);
+//         if (rd > 0) {
+//             int frames = rd / 8;
+//             volatile int32_t *vp = raw;
+//             for (int i = 0; i < frames * 2; i++)
+//                 vp[i] = (int32_t)((uint32_t)vp[i] >> 8);
+//             out_write(raw, frames);
+//             last_active = mono_s();
+//         } else {
+//             prepared = 0;
+//             usleep(10000);
+//         }
+//     }
+
+//     close(ufd);
+//     usb_dac_rate = 0;
+//     pcm_release();
+// }
+
+typedef struct {
+    uint32_t format;   // 1 = PCM
+    uint32_t rate;     // 44100, 48000, 96000, 192000, 384000
+    uint32_t bits;     // 16, 24, 32
+    uint32_t pad[13];
+} uac_info_t;
 
 static void run_usb_dac(void) {
     int ufd = -1;
     for (int i = 0; i < 30 && ufd < 0; i++) {
-        ufd = open("/dev/uac_sa", O_RDWR);
+        ufd = open("/dev/uac_sa", O_RDWR | O_NONBLOCK);
         if (ufd < 0) usleep(100000);
     }
     if (ufd < 0) return;
 
-    uint64_t prep[32] = { 0 };
-    ioctl(ufd, 2, prep); // FIGETBSZ (prepare)
+    uint64_t arg[32] = { 0 };
+    ioctl(ufd, 2, arg); // FIGETBSZ (prepare)
 
-    static int32_t raw[960 * 2]; // static: выровнено по 4 байтам и не нагружает стек потока
-    uint64_t info[32] = { 0 };
-    uint64_t start_arg[32] = { 0 };
-
-    unsigned rate = 48000;
-    int prepared = 0;
+    static int32_t raw[4096 * 2]; // достаточно для 192/384 кГц без дропов
+    uac_info_t info;
+    unsigned rate = 0;
+    int target_port = hw_detect_wired_port();
+    long last_port_check = mono_s();
 
     for (;;) {
         pthread_mutex_lock(&lk);
@@ -311,34 +424,54 @@ static void run_usb_dac(void) {
         pthread_mutex_unlock(&lk);
         if (!active) break;
 
-        memset(info, 0, sizeof info);
-        if (ioctl(ufd, 0, info) == 0) {
-            unsigned r = parse_uac_rate((const uint32_t *)info, 64, rate);
-            if (r != rate || !prepared) {
-                rate = r;
+        memset(arg, 0, sizeof(arg));
+        ioctl(ufd, 0, arg);
+
+        memset(&info, 0, sizeof(info));
+        if (ioctl(ufd, 1, &info) == 0 && info.rate >= 44100 && info.rate <= 384000) {
+            if (info.rate != rate) {
+                fprintf(stderr, "uac_sa: format=%u rate=%u bits=%u\n",
+                        info.format, info.rate, info.bits);
+                rate = info.rate;
                 usb_dac_rate = rate;
-                ioctl(ufd, 1, start_arg); // FIBMAP (start stream)
-                prepared = 1;
+                pcm_release();
             }
         }
 
-        int target_port = hw_detect_wired_port();
-        if (pcm_ensure(rate, "", target_port) != 0) {
-            usleep(50000);
+        if (!rate) {
+            usleep(5000);
+            continue;
+        }
+
+        long now = mono_s();
+        if (now - last_port_check >= 1) {
+            target_port = hw_detect_wired_port();
+            last_port_check = now;
+        }
+
+        // Период всегда ~10 мс независимо от частоты (441 для 44.1к, 1920 для 192к, 3840 для 384к)
+        unsigned period = rate / 100;
+        if (period < 480) period = 480;
+        if (period > 4096) period = 4096;
+
+        if (pcm_ensure(rate, "", target_port, period) != 0) {
+            usleep(20000);
             continue;
         }
 
         int rd = read(ufd, raw, sizeof raw);
         if (rd > 0) {
             int frames = rd / 8;
-            volatile int32_t *vp = raw;
-            for (int i = 0; i < frames * 2; i++)
-                vp[i] = (int32_t)((uint32_t)vp[i] >> 8);
-            out_write(raw, frames);
-            last_active = mono_s();
+            if (frames > 0) {
+                int32_t *vp = raw;
+                for (int i = 0; i < frames * 2; i++) {
+                    vp[i] = (int32_t)((uint32_t)vp[i] >> 8);
+                }
+                out_write(raw, frames);
+                last_active = now;
+            }
         } else {
-            prepared = 0;
-            usleep(10000);
+            usleep(1000);
         }
     }
 
@@ -370,6 +503,7 @@ static void *worker(void *arg) {
             pthread_mutex_unlock(&lk);
             dec_t nd; int rc = path ? dec_open_file(&nd, path) : -1;
             if (!rc && pos > 0) dec_seek(&nd, (uint64_t)(pos * nd.rate));
+            eq_reset();
             pthread_mutex_lock(&lk);
             if (!path) { playing = 0; err[0] = 0; }          // queue cleared: all files closed
             else if (rc) {
@@ -396,7 +530,7 @@ static void *worker(void *arg) {
             last_jack_check = now;
         }
         pthread_mutex_unlock(&lk);
-        int n = 0, ok = pcm_ensure(rate, bt, target_port) == 0;
+        int n = 0, ok = pcm_ensure(rate, bt, target_port, PERIOD_FRAMES) == 0;
         if (ok) {
             n = dec_read(&dec, buf, PERIOD_FRAMES);
             if (n > 0 && out_write(buf, n)) ok = 0;

@@ -6,6 +6,8 @@
 #include "audio.h"
 #include "usb.h"
 #include "bt.h"
+#include "library.h"
+#include "eq.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,7 +53,9 @@ static struct {
     int bt_on, bt_volume; char bt_mac[18], bt_name[64];   // Bluetooth output; volume is per output
     int autooff_idx;                                     // index into autooff_min
     int shuffle;
-} cfg = { 25, 100, 120, 2, 0, 0, 0, ROT_PORTRAIT, 0, 1, MUSIC_ROOT, "", 0, "", 0, 0, 60, "", "", 1, 0 };
+    int lib_mode;
+    int eq_preset;
+} cfg = { 25, 100, 120, 2, 0, 0, 0, ROT_PORTRAIT, 0, 1, MUSIC_ROOT, "", 0, "", 0, 0, 60, "", "", 1, 0, 1, 0 };
 
 static const int timeouts[] = { 15, 30, 60, 120, 300, 0 };
 static const char *timeout_names[] = { "15 s", "30 s", "1 мин", "2 мин", "5 мин", "Никогда" };
@@ -70,9 +74,9 @@ static void save_state(void) {
     if (st.has_queue) { snprintf(cfg.track, sizeof cfg.track, "%s", st.path); cfg.pos = st.pos; }
     char tmp[] = STATE_FILE ".tmp";
     FILE *f = fopen(tmp, "w"); if (!f) return;
-    fprintf(f, "volume=%d\nmax_volume=%d\nbrightness=%d\ntimeout=%d\nfilter=%d\nresume_play=%d\nauto_rotate=%d\norientation=%d\ntext_size=%d\nvol_step=%d\nbrowse=%s\nqueue_root=%s\nqueue_recursive=%d\ntrack=%s\npos=%.1f\nbt_on=%d\nbt_volume=%d\nbt_mac=%s\nbt_name=%s\nauto_off=%d\nshuffle=%d\n",
+    fprintf(f, "volume=%d\nmax_volume=%d\nbrightness=%d\ntimeout=%d\nfilter=%d\nresume_play=%d\nauto_rotate=%d\norientation=%d\ntext_size=%d\nvol_step=%d\nbrowse=%s\nqueue_root=%s\nqueue_recursive=%d\ntrack=%s\npos=%.1f\nbt_on=%d\nbt_volume=%d\nbt_mac=%s\nbt_name=%s\nauto_off=%d\nshuffle=%d\nlib_mode=%d\neq_preset=%d\n",
             cfg.volume, cfg.max_volume, cfg.brightness, cfg.timeout_idx, cfg.filter, cfg.resume_play, cfg.auto_rotate, cfg.orientation, cfg.text_size, cfg.vol_step, cfg.browse,
-            cfg.queue_root, cfg.queue_recursive, cfg.track, cfg.pos, cfg.bt_on, cfg.bt_volume, cfg.bt_mac, cfg.bt_name, cfg.autooff_idx, cfg.shuffle);
+            cfg.queue_root, cfg.queue_recursive, cfg.track, cfg.pos, cfg.bt_on, cfg.bt_volume, cfg.bt_mac, cfg.bt_name, cfg.autooff_idx, cfg.shuffle, cfg.lib_mode, cfg.eq_preset);
     fclose(f); rename(tmp, STATE_FILE);
 }
 
@@ -103,6 +107,8 @@ static void load_state(void) {
         else if (!strcmp(line, "bt_name")) snprintf(cfg.bt_name, sizeof cfg.bt_name, "%s", v);
         else if (!strcmp(line, "auto_off")) cfg.autooff_idx = atoi(v);
         else if (!strcmp(line, "shuffle")) cfg.shuffle = atoi(v) != 0;
+        else if (!strcmp(line, "lib_mode")) cfg.lib_mode = atoi(v) != 0;
+        else if (!strcmp(line, "eq_preset")) cfg.eq_preset = atoi(v);
     }
     fclose(f);
     if (cfg.max_volume < 10 || cfg.max_volume > 100) cfg.max_volume = 100;
@@ -204,8 +210,8 @@ typedef struct { int x, y, w, h, id, arg; } button_t;
 static button_t buttons[128]; static int nbuttons;
 enum { B_NONE, B_BACK_DIR, B_PLAY_ALL, B_SHUFFLE_ALL, B_ENTRY, B_TAB, B_PLAYPAUSE, B_NEXT, B_PREV,
        B_SEEK, B_SET_DEC, B_SET_INC, B_SET_CYCLE, B_STOCK, B_POWEROFF, B_REBOOT, B_USB_STORAGE, B_USB_CHARGE, B_USB_DONE, B_USB_DAC, B_USB_DAC_DONE,
-       B_BT_BACK, B_BT_POWER, B_BT_DEV, B_BT_FORGET, B_BT_SCAN, B_BT_FOUND, B_ADB, B_SHUFFLE };
-enum { S_BT, S_TEXTSIZE, S_BRIGHT, S_TIMEOUT, S_AUTOOFF, S_AUTOROT, S_ORIENT, S_MAXVOL, S_VOLSTEP, S_FILTER, S_RESUME };
+       B_BT_BACK, B_BT_POWER, B_BT_DEV, B_BT_FORGET, B_BT_SCAN, B_BT_FOUND, B_ADB, B_SHUFFLE, B_LIB_VIEW, B_GROUP, B_GTRACK, B_GROUP_PLAY, B_LIB_SCAN };
+enum { S_BT, S_TEXTSIZE, S_BRIGHT, S_TIMEOUT, S_AUTOOFF, S_AUTOROT, S_ORIENT, S_MAXVOL, S_VOLSTEP, S_FILTER, S_RESUME, S_LIBMODE, S_EQ };
 
 static long now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000L + t.tv_nsec / 1000000; }
 static void add_button(int x, int y, int w, int h, int id, int arg) { if (nbuttons < 128) buttons[nbuttons++] = (button_t){ x, y, w, h, id, arg }; }
@@ -302,7 +308,7 @@ static void draw_status_bar(void) {
     audio_status_t st; audio_status(&st);
     int x = 12;
     if (st.has_queue) { if (st.playing) draw_play_icon(x + 8, cy, 16, C_ACCENT); else draw_pause_icon(x + 8, cy, 14, C_DIM); x += 26; }
-    snprintf(s, sizeof s, "Vol %d", out_bt ? cfg.bt_volume : cfg.volume);
+    snprintf(s, sizeof s, "Громкость %d", out_bt ? cfg.bt_volume : cfg.volume);
     x += gfx_text(FONT_BOLD, 19, x, vc(19, cy), 0, C_TEXT, s) + 12;
     int right = gfx_w - 12;
     if (battery >= 0) {
@@ -385,16 +391,132 @@ static void lib_layout(int at_root) {
     row_cache_n = rows; row_cache_w = gfx_w; row_cache_scale = gfx_text_scale(); row_cache_gen = lib_gen;
 }
 
+// ---------- library: ID3 views (artists / albums / years), chosen in Settings ----------
+static int lib_view;          // ID3 mode: 0 = menu, 1 = artists, 2 = albums, 3 = years
+static int lib_gsel = -1;     // selected group inside a view, -1 = the list of groups
+
+static void draw_lib_menu(int ly, int bot) {
+    int m = 18, rh = 80;
+    (void)bot;
+    static const char *names[] = { "Исполнители", "Альбомы", "Годы" };
+    if (lib_scan_running()) {
+        int done = 0, total = 0; lib_scan_progress(&done, &total);
+        char s[96]; snprintf(s, sizeof s, "Индексация: %d из %d", done, total);
+        text_center(FONT_REG, 20, gfx_w / 2, ly + 24, gfx_w - 2 * m, C_DIM, s);
+        ly += 52;
+    } else if (!lib_ready()) {
+        big_button(m, ly + 20, gfx_w - 2 * m, C_ACCENT, FONT_BOLD, C_BG, "Индексировать", B_LIB_SCAN, 1);
+        ly += 100;
+    }
+    for (int i = 0; i < 3; i++) {
+        int y = ly + i * rh;
+        char sub[64];
+        if (lib_ready()) snprintf(sub, sizeof sub, "%d групп", lib_ngroups(i));
+        else snprintf(sub, sizeof sub, "—");
+        gfx_text(FONT_BOLD, 24, m, y + 16, gfx_w - 2 * m, C_TEXT, names[i]);
+        gfx_text(FONT_REG, 18, m, y + 16 + LH(FONT_BOLD, 24) + 6, gfx_w - 2 * m, C_DIM, sub);
+        gfx_rect(m, y + rh - 1, gfx_w - 2 * m, 1, C_LINE);
+        add_button(0, y, gfx_w, rh, B_LIB_VIEW, i + 1);
+    }
+}
+
+static void draw_lib_index(int ly, int bot) {
+    int view = bot - ly, m = 18, kind = lib_view - 1;
+    audio_status_t st; audio_status(&st);
+    if (lib_scan_running()) {
+        int done = 0, total = 0; lib_scan_progress(&done, &total);
+        char s[96]; snprintf(s, sizeof s, "Индексация: %d из %d", done, total);
+        text_center(FONT_BOLD, 22, gfx_w / 2, ly + 60, gfx_w - 40, C_TEXT, s);
+        gfx_rrect(m, ly + 100, gfx_w - 2 * m, 8, 4, C_LINE);
+        if (total > 0) gfx_rrect(m, ly + 100, (gfx_w - 2 * m) * done / total, 8, 4, C_ACCENT);
+        return;
+    }
+    if (lib_gsel < 0) {                                         // list of artists / albums / years
+        int n = lib_ngroups(kind), rh = 72;
+        content_h[SCR_LIBRARY] = n * rh;
+        finish_scroll(SCR_LIBRARY, ly, view);
+        gfx_clip(0, ly, gfx_w - 8, view);
+        if (!n) gfx_text_wrap(FONT_REG, 21, m, ly + 30, gfx_w - 2 * m, 3, C_DIM, "Нет треков. Проверьте, что на карте есть музыка с тегами.");
+        for (int g = 0; g < n; g++) {
+            int y = ly + g * rh - scroll[SCR_LIBRARY];
+            if (y + rh < ly) continue;
+            if (y > bot) break;
+            const lib_group_t *gr = lib_group(kind, g);
+            char sub[160];
+            if (kind == LIB_ALBUMS) snprintf(sub, sizeof sub, "%s · %d треков", gr->sub, gr->n);
+            else snprintf(sub, sizeof sub, "%d треков", gr->n);
+            gfx_text(FONT_BOLD, 22, LIST_X - 40, y + 12, gfx_w - LIST_X - 20, C_TEXT, gr->key);
+            gfx_text(FONT_REG, 18, LIST_X - 40, y + 12 + LH(FONT_BOLD, 22) + 4, gfx_w - LIST_X - 20, C_DIM, sub);
+            gfx_rect(LIST_X - 40, y + rh - 1, gfx_w - (LIST_X - 40), 1, C_LINE);
+            add_button(0, y < ly ? ly : y, gfx_w, rh - (y < ly ? ly - y : 0), B_GROUP, g);
+        }
+        gfx_clip(0, 0, gfx_w, gfx_h);
+        return;
+    }
+    // tracks of the selected group
+    const lib_group_t *gr = lib_group(kind, lib_gsel);
+    if (!gr) { lib_gsel = -1; return; }
+    int play_h = 60, rh = 66;
+    content_h[SCR_LIBRARY] = play_h + gr->n * rh;
+    finish_scroll(SCR_LIBRARY, ly, view);
+    gfx_clip(0, ly, gfx_w - 8, view);
+    int y0 = ly - scroll[SCR_LIBRARY];
+    gfx_circle(36, y0 + play_h / 2, 20, C_ACCENT); draw_play_icon(38, y0 + play_h / 2, 16, C_BG);
+    text_vc(FONT_BOLD, NAME_PX, LIST_X, y0 + play_h / 2, gfx_w - LIST_X - 20, C_ACCENT, "Играть всё");
+    add_button(0, ly < y0 + play_h ? ly : y0, gfx_w, play_h, B_GROUP_PLAY, lib_gsel);
+    for (int i = 0; i < gr->n; i++) {
+        int y = y0 + play_h + i * rh;
+        if (y + rh < ly) continue;
+        if (y > bot) break;
+        const lib_track_t *t = lib_track(gr->idx[i]);
+        int here = st.has_queue && !strcmp(st.path, t->path);
+        if (here) gfx_grad_rect(0, y, gfx_w, rh - 1, IPOD_SEL_TOP, IPOD_SEL_MID, IPOD_SEL_BOT);
+        gfx_text(FONT_REG, NAME_PX, LIST_X - 40, y + 10, gfx_w - LIST_X - 20, C_TEXT, t->title);
+        gfx_text(FONT_REG, 18, LIST_X - 40, y + 10 + LH(FONT_REG, NAME_PX) + 2, gfx_w - LIST_X - 20, C_DIM,
+                 kind == LIB_ARTISTS ? t->album : t->artist);
+        gfx_rect(LIST_X - 40, y + rh - 1, gfx_w - (LIST_X - 40), 1, C_LINE);
+        add_button(0, y < ly ? ly : y, gfx_w, rh - (y < ly ? ly - y : 0), B_GTRACK, i);
+    }
+    gfx_clip(0, 0, gfx_w, gfx_h);
+}
+
+static void play_group(int kind, int g, int start) {
+    const lib_group_t *gr = lib_group(kind, g);
+    if (!gr || gr->n <= 0) return;
+    if (start < 0 || start >= gr->n) start = 0;
+    char **list = malloc(gr->n * sizeof *list);
+    if (!list) return;
+    for (int i = 0; i < gr->n; i++) list[i] = strdup(lib_track(gr->idx[i])->path);
+    audio_set_queue(list, gr->n, start, 0, 1);
+    cfg.queue_root[0] = 0; cfg.queue_recursive = 0;
+    snprintf(cfg.track, sizeof cfg.track, "%s", lib_track(gr->idx[start])->path); cfg.pos = 0;
+    screen = SCR_PLAYER; save_state(); dirty = 1;
+}
+
 static void draw_library(void) {
     audio_status_t st; audio_status(&st);
     int at_root = !strcmp(cfg.browse, MUSIC_ROOT), top = content_y(), bot = content_bottom();
-    // header: back + folder name
+    int id3 = cfg.lib_mode == 1;
+    int show_menu = id3 && lib_view == 0;
+    int in_index = id3 && lib_view > 0;
     int hh = LH(FONT_BOLD, 24) + 26; if (hh < 60) hh = 60;
+    int show_back = in_index || (!id3 && !at_root);
+    static const char *kind_titles[LIB_KINDS] = { "Исполнители", "Альбомы", "Годы" };
+    const char *title;
+    if (show_menu) title = "Библиотека";
+    else if (in_index) {
+        const lib_group_t *g = lib_gsel >= 0 ? lib_group(lib_view - 1, lib_gsel) : NULL;
+        title = g ? g->key : kind_titles[lib_view - 1];
+    } else title = at_root ? "Библиотека" : base_name(cfg.browse);
     int tx = 18;
-    if (!at_root) { draw_chevron_left(14, top + hh / 2, 26, C_ACCENT, C_BG); add_button(0, top, 80, hh, B_BACK_DIR, 0); tx = 52; }
-    text_vc(FONT_BOLD, 24, tx, top + hh / 2, gfx_w - tx - 14, C_TEXT, at_root ? "Библиотека" : base_name(cfg.browse));
+    if (show_back) { draw_chevron_left(14, top + hh / 2, 26, C_ACCENT, C_BG); add_button(0, top, 80, hh, B_BACK_DIR, 0); tx = 52; }
+    text_vc(FONT_BOLD, 24, tx, top + hh / 2, gfx_w - tx - 14, C_TEXT, title);
     gfx_rect(0, top + hh - 1, gfx_w, 1, C_LINE);
-    int ly = top + hh, view = bot - ly;
+    int ly = top + hh;
+    if (show_menu) { draw_lib_menu(ly, bot); return; }
+    if (in_index) { draw_lib_index(ly, bot); return; }
+
+    int view = bot - ly;
     int rows = nents + (nents ? 2 : 0);
     lib_layout(at_root);
     content_h[SCR_LIBRARY] = row_top[rows];
@@ -427,19 +549,18 @@ static void draw_library(void) {
                 char full[PATH_MAXLEN]; snprintf(full, sizeof full, "%s/%s", cfg.browse, e->name);
                 playing_this = st.has_queue && !strcmp(full, st.path);
             }
-            // Background first, so it does not cover the icon or the text drawn after it.
             if (playing_this) gfx_grad_rect(0, y, gfx_w, rh - 1, IPOD_SEL_TOP, IPOD_SEL_MID, IPOD_SEL_BOT);
             if (e->is_dir) draw_folder_icon(20, mid - 12, 32, C_DIM);
             else {
                 strip_ext(name);
                 int o = gfx_text_scale(); gfx_set_text_scale(100);
-                gfx_text(FONT_REG, 28, 24, mid - 18, 0, playing_this ? C_TEXT : C_DIM, "\xe2\x99\xaa");  // U+266A note
+                gfx_text(FONT_REG, 28, 24, mid - 18, 0, playing_this ? C_TEXT : C_DIM, "\xe2\x99\xaa");
                 gfx_set_text_scale(o);
             }
             int maxw = gfx_w - LIST_X - (e->is_dir ? 40 : 16);
             int n = gfx_text_lines(FONT_REG, NAME_PX, maxw, 2, name);
             gfx_text_wrap(FONT_REG, NAME_PX, LIST_X, vc(NAME_PX, mid) - (n - 1) * nlh / 2, maxw, 2, C_TEXT, name);
-            if (e->is_dir) { int o = gfx_text_scale(); gfx_set_text_scale(100); gfx_text(FONT_BOLD, 28, gfx_w - 32, mid - 18, 0, C_DIM, "\xe2\x80\xba"); gfx_set_text_scale(o); }  // U+203A ›
+            if (e->is_dir) { int o = gfx_text_scale(); gfx_set_text_scale(100); gfx_text(FONT_BOLD, 28, gfx_w - 32, mid - 18, 0, C_DIM, "\xe2\x80\xba"); gfx_set_text_scale(o); }
         }
         gfx_rect(LIST_X, y + rh - 1, gfx_w - LIST_X, 1, C_LINE);
         add_button(0, y < ly ? ly : y, gfx_w, rh - (y < ly ? ly - y : 0), id, arg);
@@ -559,6 +680,7 @@ static void draw_settings(void) {
         { "Bluetooth", 0, S_BT }, { "Размер текста", 0, S_TEXTSIZE }, { "Яркость", 1, S_BRIGHT }, { "Экран погаснет через", 0, S_TIMEOUT }, { "Автовыключение", 0, S_AUTOOFF },
         { "Автоповорот", 0, S_AUTOROT }, { "Ориентация", 0, S_ORIENT }, { "Макс. громкость", 1, S_MAXVOL }, { "Шаг громкости", 0, S_VOLSTEP },
         { "Фильтр ЦАП", 0, S_FILTER }, { "При запуске", 0, S_RESUME },
+        { "Библиотека", 0, S_LIBMODE }, { "Эквалайзер", 0, S_EQ },
     };
     int nrows = sizeof rows / sizeof rows[0], m = 18, bw = gfx_w - 2 * m;
     int llh = LH(FONT_REG, LABEL_PX), vlh = LH(FONT_BOLD, VALUE_PX);
@@ -584,6 +706,8 @@ static void draw_settings(void) {
             case S_MAXVOL: snprintf(v, sizeof v, "%d", cfg.max_volume); break;
             case S_VOLSTEP: snprintf(v, sizeof v, "%d за щелчок", cfg.vol_step); break;
             case S_RESUME: snprintf(v, sizeof v, "%s", cfg.resume_play ? "Продолжить воспроизведение" : "Пауза"); break;
+            case S_LIBMODE: snprintf(v, sizeof v, "%s", cfg.lib_mode ? "ID3" : "Файлы"); break;
+            case S_EQ: snprintf(v, sizeof v, "%s", eq_name(cfg.eq_preset)); break;
             }
             int kind = rows[i].kind;
             int lw = gfx_text_w(FONT_REG, LABEL_PX, rows[i].label), vw = gfx_text_w(FONT_BOLD, VALUE_PX, v);
@@ -865,6 +989,7 @@ static void usb_enter(void) {
     audio_set_queue(NULL, 0, 0, 0, 0);                       // closes every file on the card
     for (int i = 0; i < 40 && !audio_files_closed(); i++) usleep(50000);
     lib_load("/nonexistent");                                // drop the directory listing
+    lib_scan_abort();
     if (usb_storage_enter(msg, sizeof msg)) {
         usb_mode = 0; show_toast(msg);
         lib_load(cfg.browse);
@@ -1003,6 +1128,11 @@ static void settings_change(int id, int d) {
         if (cfg.auto_rotate) cfg.orientation = gfx_rotation(); else apply_rotation(cfg.orientation);
         update_accel_power(); break;
     case S_ORIENT: cfg.orientation = (cfg.orientation + 1) & 3; apply_rotation(cfg.orientation); break;
+    case S_LIBMODE:
+        cfg.lib_mode = !cfg.lib_mode; lib_view = 0; lib_gsel = -1; scroll[SCR_LIBRARY] = 0;
+        if (cfg.lib_mode && !usb_mode) lib_scan_start(MUSIC_ROOT, 0);   // index in the background
+        break;
+    case S_EQ: cfg.eq_preset = (cfg.eq_preset + 1) % EQ_PRESETS; eq_set_preset(cfg.eq_preset); break;
     case S_BT: settings_page = 1; scroll[SCR_SETTINGS] = 0; forget_armed = -1; break;
     }
     save_state(); dirty = 1;
@@ -1012,12 +1142,28 @@ static void on_button(button_t *b, int tx) {
     audio_status_t st;
     switch (b->id) {
     case B_BACK_DIR: {
+        if (cfg.lib_mode == 1) {
+            if (lib_gsel >= 0) lib_gsel = -1; else lib_view = 0;
+            scroll[SCR_LIBRARY] = 0; dirty = 1; break;
+        }
         char p[PATH_MAXLEN]; snprintf(p, sizeof p, "%s", cfg.browse); char *s = strrchr(p, '/');
         if (s && s > p && strcmp(cfg.browse, MUSIC_ROOT)) { *s = 0; if (strlen(p) < strlen(MUSIC_ROOT)) snprintf(p, sizeof p, "%s", MUSIC_ROOT); enter_dir(p); }
         break; }
     case B_TAB:
         if (b->arg == SCR_SETTINGS && screen == SCR_SETTINGS && settings_page) { settings_page = 0; scroll[SCR_SETTINGS] = 0; }
         screen = b->arg; dirty = 1; break;
+    case B_LIB_VIEW:
+        if (usb_mode) { show_toast("Сначала выйдите из USB-режима"); break; }
+        lib_view = b->arg; lib_gsel = -1; scroll[SCR_LIBRARY] = 0;
+        if (lib_view > 0 && lib_scan_start(MUSIC_ROOT, 0) < 0) show_toast("Не хватает памяти для библиотеки");
+        dirty = 1; break;
+    case B_LIB_SCAN:
+        if (usb_mode) { show_toast("Сначала выйдите из USB-режима"); break; }
+        if (lib_scan_start(MUSIC_ROOT, 1) < 0) show_toast("Не хватает памяти для библиотеки");
+        dirty = 1; break;
+    case B_GROUP: lib_gsel = b->arg; scroll[SCR_LIBRARY] = 0; dirty = 1; break;
+    case B_GROUP_PLAY: play_group(lib_view - 1, lib_gsel, 0); break;
+    case B_GTRACK: play_group(lib_view - 1, lib_gsel, b->arg); break;
     case B_PLAY_ALL:
         if (start_queue(cfg.browse, 1, NULL, 0, 1)) show_toast("Здесь нет музыки");
         else { screen = SCR_PLAYER; save_state(); }
@@ -1155,6 +1301,7 @@ int main(int argc, char **argv) {
     if (gfx_init(fr, fb)) return 1;
     hw_init();
     load_state();
+    eq_set_preset(cfg.eq_preset);
     hw_set_brightness(cfg.brightness); hw_set_volume(cfg.volume); hw_set_filter(cfg.filter); audio_set_soft_volume(cfg.bt_volume);
     gfx_set_rotation(cfg.orientation); gfx_set_text_scale(text_sizes[cfg.text_size]); update_accel_power();
     audio_init();
@@ -1180,7 +1327,7 @@ int main(int argc, char **argv) {
         struct pollfd pf[10]; int n = 0;
         for (int i = 0; i < nin; i++) pf[n++] = (struct pollfd){ in_fds[i], POLLIN, 0 };
         if (cmd_fd >= 0) pf[n++] = (struct pollfd){ cmd_fd, POLLIN, 0 };
-        int timeout = hw_power_pending_ms() ? 100 : screen_on ? 250 : 1000;
+        int timeout = hw_power_pending_ms() ? 100 : lib_scan_running() ? 20 : screen_on ? 250 : 1000;
         poll(pf, n, timeout);
         for (int i = 0; i < n; i++) {
             if (!(pf[i].revents & POLLIN)) continue;
@@ -1194,6 +1341,11 @@ int main(int argc, char **argv) {
         bt_tick();
         if (hw_power_check_long()) { hw_event_t e = { EV_POWER_LONG, 0, 0 }; handle(&e); }
         long t = now_ms();
+        if (lib_scan_running()) {                     // a few files per pass: the UI stays responsive
+            static long last_scan_draw;
+            lib_scan_step(2);
+            if (t - last_scan_draw > 250) { last_scan_draw = t; dirty = 1; }
+        }
         static long last_acc;
         if (cfg.auto_rotate && screen_on && t - last_acc >= 250) { last_acc = t; hw_accel_sample(); if (!usb_mode && !touch_active) auto_rotate_tick(t); }
         if (t - last_tick >= 500) {

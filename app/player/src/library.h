@@ -1,0 +1,34 @@
+// Music library index: tags of every audio file on the card, grouped by artist, album and year.
+#pragma once
+#include "audio.h"
+
+typedef struct {
+    char *path;
+    char title[96], artist[96], album[96], year[8];
+    long mtime, size;
+} lib_track_t;
+
+typedef struct {
+    char key[96];       // group name: artist, album or year
+    char sub[96];       // second line: artist (albums), empty otherwise
+    int *idx;           // indexes into the track list
+    int n;              // number of tracks
+} lib_group_t;
+
+enum { LIB_ARTISTS = 0, LIB_ALBUMS = 1, LIB_YEARS = 2, LIB_KINDS = 3 };
+
+// Starts indexing the card. Returns 0 if a scan was started, 1 if the index is already built
+// (unless force is set, which rebuilds it from the cache and the files).
+int lib_scan_start(const char *root, int force);
+int lib_scan_running(void);
+void lib_scan_progress(int *done, int *total);
+void lib_scan_step(int budget);   // call from the main loop while lib_scan_running()
+int lib_ready(void);              // an index exists for this session
+
+int lib_ntracks(void);
+const lib_track_t *lib_track(int i);
+int lib_ngroups(int kind);
+const lib_group_t *lib_group(int kind, int i);
+
+// Stops a running scan without changing the last finished index (used before the card is exported).
+void lib_scan_abort(void);
