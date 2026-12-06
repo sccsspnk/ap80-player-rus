@@ -15,10 +15,10 @@ typedef struct {
     int n;              // number of tracks
 } lib_group_t;
 
-enum { LIB_ARTISTS = 0, LIB_ALBUMS = 1, LIB_YEARS = 2, LIB_KINDS = 3 };
+enum { LIB_ARTISTS = 0, LIB_ALBUMS = 1, LIB_YEARS = 2, LIB_FORMATS = 3, LIB_ALL = 4, LIB_KINDS = 5 };
 
-// Starts indexing the card. Returns 0 if a scan was started, 1 if the index is already built
-// (unless force is set, which rebuilds it from the cache and the files).
+// Starts indexing the card. Returns 0 if a scan was started, 1 if the index is already loaded
+// (unless force is set: then the card is rescanned, and files whose size and time did not change are not read again).
 int lib_scan_start(const char *root, int force);
 int lib_scan_running(void);
 void lib_scan_progress(int *done, int *total);
@@ -29,6 +29,10 @@ int lib_ntracks(void);
 const lib_track_t *lib_track(int i);
 int lib_ngroups(int kind);
 const lib_group_t *lib_group(int kind, int i);
+int lib_find_path(const char *path);        // index of the track with this path, -1 if not indexed
+const char *lib_track_format(const lib_track_t *t);   // "FLAC", "MP3", "M4A", "WAV" or "Прочее"
+// Loads the saved index from the card at start-up. No scan: returns 0 if an index was loaded, -1 if there is none.
+int lib_load_cache(void);
 
 // Stops a running scan without changing the last finished index (used before the card is exported).
 void lib_scan_abort(void);

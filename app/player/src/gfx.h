@@ -39,4 +39,6 @@ int gfx_text(int font, int px, int x, int y, int maxw, uint32_t c, const char *s
 int gfx_text_wrap(int font, int px, int x, int y, int maxw, int max_lines, uint32_t c, const char *s);
 int gfx_text_lines(int font, int px, int maxw, int max_lines, const char *s);  // lines gfx_text_wrap would use
 // Vertical gradient: top -> mid over the upper half, mid -> bot over the lower half.
+// Draws an XRGB picture (sw x sh pixels) stretched into the box x,y,w,h (nearest neighbour, clipped).
+void gfx_image(int x, int y, int w, int h, const uint32_t *src, int sw, int sh);
 void gfx_grad_rect(int x, int y, int w, int h, uint32_t top, uint32_t mid, uint32_t bot);

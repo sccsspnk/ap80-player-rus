@@ -13,7 +13,7 @@ mkdir -p "$DL"
 echo "$SHA  $DL/ffmpeg-$VER.tar.xz" | shasum -a 256 -c -
 
 DEMUXERS=mov,ogg,ape,wv,tta,tak,aiff,asf,dsf,iff,mpc,mpc8,aac,matroska,w64,caf,wav,flac,mp3
-DECODERS=alac,aac,aac_latm,vorbis,opus,ape,wavpack,tta,tak,wmav1,wmav2,wmalossless,wmapro,mpc7,mpc8,\
+DECODERS=mjpeg,png,alac,aac,aac_latm,vorbis,opus,ape,wavpack,tta,tak,wmav1,wmav2,wmalossless,wmapro,mpc7,mpc8,\
 dsd_lsbf,dsd_msbf,dsd_lsbf_planar,dsd_msbf_planar,flac,mp3,mp3float,mp2,mp2float,\
 pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,pcm_u8,pcm_s8
 PARSERS=aac,aac_latm,mpegaudio,flac,vorbis,opus

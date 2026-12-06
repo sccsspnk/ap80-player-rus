@@ -17,6 +17,10 @@
 #define PH_ARTIST   "Неизвестный исполнитель"
 #define PH_ALBUM    "Без альбома"
 #define PH_YEAR     "Без года"
+#define PH_ALL      "Все песни"
+
+static const char *fmt_names[] = { "FLAC", "MP3", "M4A", "WAV", "Прочее" };
+#define FMT_COUNT 5
 
 static lib_track_t *tracks;          // ntracks entries, sorted by path
 static int ntracks;
@@ -44,7 +48,16 @@ static void free_groups(void) {
     }
 }
 
-// ---------- tags ----------
+const char *lib_track_format(const lib_track_t *t) {
+    const char *e = strrchr(t->path, '.');
+    if (!e) return "Прочее";
+    if (!strcasecmp(e, ".flac")) return "FLAC";
+    if (!strcasecmp(e, ".mp3")) return "MP3";
+    if (!strcasecmp(e, ".m4a") || !strcasecmp(e, ".mp4") || !strcasecmp(e, ".aac") || !strcasecmp(e, ".alac")) return "M4A";
+    if (!strcasecmp(e, ".wav")) return "WAV";
+    return "Прочее";
+}
+
 static void year_of(const char *s, char *out) {     // "2019-05-01" or "2019" -> "2019"
     int n = 0;
     for (const char *p = s; *p && n < 4; p++) if (*p >= '0' && *p <= '9') out[n++] = *p; else break;
@@ -77,7 +90,6 @@ static void read_tags(const char *path, lib_track_t *t) {
     clean(t->title); clean(t->artist); clean(t->album);
 }
 
-// ---------- cache ----------
 static int cmp_track_path(const void *a, const void *b) {
     return strcmp(((const lib_track_t *)a)->path, ((const lib_track_t *)b)->path);
 }
@@ -124,7 +136,6 @@ static void write_cache(void) {
     rename(tmp, LIB_CACHE);
 }
 
-// ---------- files on the card ----------
 static void collect(const char *dir, int depth) {
     if (depth > 8 || scan.np >= MAX_TRACKS) return;
     DIR *d = opendir(dir); if (!d) return;
@@ -140,7 +151,6 @@ static void collect(const char *dir, int depth) {
     closedir(d);
 }
 
-// ---------- groups ----------
 static const char *key1_of(const lib_track_t *t, int kind) {
     if (kind == LIB_ARTISTS) return t->artist[0] ? t->artist : PH_ARTIST;
     if (kind == LIB_ALBUMS) return t->album[0] ? t->album : PH_ALBUM;
@@ -194,13 +204,55 @@ static void build_groups(int kind) {
     free(ord);
 }
 
+// One group per format that has tracks, in the order FLAC, MP3, M4A, WAV, other.
+static void build_formats(void) {
+    groups[LIB_FORMATS] = malloc(FMT_COUNT * sizeof(lib_group_t)); ngroups[LIB_FORMATS] = 0;
+    for (int f = 0; f < FMT_COUNT; f++) {
+        int n = 0;
+        for (int i = 0; i < ntracks; i++) if (!strcmp(lib_track_format(&tracks[i]), fmt_names[f])) n++;
+        if (!n) continue;
+        lib_group_t *g = &groups[LIB_FORMATS][ngroups[LIB_FORMATS]++];
+        put(g->key, sizeof g->key, fmt_names[f]);
+        g->sub[0] = 0; g->n = n; g->idx = malloc(n * sizeof(int));
+        int k = 0;
+        for (int i = 0; i < ntracks; i++) if (!strcmp(lib_track_format(&tracks[i]), fmt_names[f])) g->idx[k++] = i;
+    }
+}
+
+// "All songs": every track, sorted by artist, album, then title.
+static int cmp_all(const void *a, const void *b) {
+    int i = *(const int *)a, j = *(const int *)b;
+    const lib_track_t *x = &tracks[i], *y = &tracks[j];
+    int c = strcasecmp(x->artist[0] ? x->artist : "\x7f", y->artist[0] ? y->artist : "\x7f");
+    if (c) return c;
+    c = strcasecmp(x->album[0] ? x->album : "\x7f", y->album[0] ? y->album : "\x7f");
+    if (c) return c;
+    c = strcasecmp(x->title, y->title);
+    if (c) return c;
+    return i - j;
+}
+static void build_all(void) {
+    groups[LIB_ALL] = malloc(sizeof(lib_group_t)); ngroups[LIB_ALL] = 0;
+    if (!ntracks) return;
+    lib_group_t *g = &groups[LIB_ALL][0];
+    put(g->key, sizeof g->key, PH_ALL); g->sub[0] = 0;
+    g->n = ntracks; g->idx = malloc(ntracks * sizeof(int));
+    for (int i = 0; i < ntracks; i++) g->idx[i] = i;
+    qsort(g->idx, ntracks, sizeof(int), cmp_all);
+    ngroups[LIB_ALL] = 1;
+}
+
 static void finish(void) {
     qsort(scan.out, scan.nout, sizeof *scan.out, cmp_track_path);
     free_groups();
     if (tracks) { for (int i = 0; i < ntracks; i++) free(tracks[i].path); free(tracks); }
     tracks = scan.out; ntracks = scan.nout;
     scan.out = NULL; scan.nout = 0;
-    for (int k = 0; k < LIB_KINDS; k++) build_groups(k);
+    build_groups(LIB_ARTISTS);
+    build_groups(LIB_ALBUMS);
+    build_groups(LIB_YEARS);
+    build_formats();
+    build_all();
     write_cache();
     for (int i = 0; i < scan.nold; i++) free(scan.old[i].path);
     free(scan.old); scan.old = NULL; scan.nold = 0;
@@ -208,7 +260,6 @@ static void finish(void) {
     scan.active = 0; ready = 1;
 }
 
-// ---------- public ----------
 int lib_scan_start(const char *root, int force) {
     if (scan.active) return 0;
     if (ready && !force) return 1;
@@ -219,6 +270,21 @@ int lib_scan_start(const char *root, int force) {
     load_cache();
     scan.total = scan.np; scan.done = 0; scan.active = 1;
     if (!scan.np) finish();
+    return 0;
+}
+int lib_load_cache(void) {
+    if (ready) return 0;
+    load_cache();                                  // the saved tracks, sorted by path
+    if (!scan.nold) return -1;
+    free_groups();
+    tracks = scan.old; ntracks = scan.nold;        // the cache entries become the index
+    scan.old = NULL; scan.nold = 0;
+    build_groups(LIB_ARTISTS);
+    build_groups(LIB_ALBUMS);
+    build_groups(LIB_YEARS);
+    build_formats();
+    build_all();
+    ready = 1;
     return 0;
 }
 int lib_scan_running(void) { return scan.active; }
@@ -252,6 +318,16 @@ int lib_ngroups(int kind) { return kind >= 0 && kind < LIB_KINDS ? ngroups[kind]
 const lib_group_t *lib_group(int kind, int i) {
     if (kind < 0 || kind >= LIB_KINDS || i < 0 || i >= ngroups[kind]) return NULL;
     return &groups[kind][i];
+}
+int lib_find_path(const char *path) {
+    int lo = 0, hi = ntracks - 1;
+    if (!path) return -1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2, c = strcmp(tracks[mid].path, path);
+        if (!c) return mid;
+        if (c < 0) lo = mid + 1; else hi = mid - 1;
+    }
+    return -1;
 }
 
 void lib_scan_abort(void) {

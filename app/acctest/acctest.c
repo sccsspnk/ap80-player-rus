@@ -1,4 +1,3 @@
-// Probe the KX126 accelerometer: enable it, then print ABS x/y/z, events and orientation_status.
 #include <stdio.h>
 #include <fcntl.h>
 #include <unistd.h>

@@ -1,4 +1,3 @@
-// Playback engine: a queue of files decoded on a worker thread and written to ALSA hw:0,0.
 #pragma once
 
 #define PATH_MAXLEN 1024
@@ -14,7 +13,6 @@ typedef struct {
 
 int audio_init(void);
 void audio_shutdown(void);
-// Replaces the queue (takes ownership of paths: an array of malloc'd strings) and starts at index/pos.
 void audio_set_queue(char **paths, int count, int index, double pos, int autoplay);
 void audio_toggle(void);
 void audio_play(void);

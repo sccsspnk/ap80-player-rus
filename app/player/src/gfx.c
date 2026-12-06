@@ -22,7 +22,6 @@ static uint32_t *fbmem; static size_t fblen; static int fbfd = -1;
 int gfx_w = SCR_W, gfx_h = SCR_H; static int rot;
 static int clip_x0, clip_y0, clip_x1 = SCR_W, clip_y1 = SCR_H;
 
-// ---------- framebuffer ----------
 int gfx_init(const char *font_reg, const char *font_bold);
 
 void gfx_sleep(int s) { if (fbfd >= 0) ioctl(fbfd, JZFB_SET_SLEEP, &s); }
@@ -79,7 +78,6 @@ int gfx_screenshot(const char *path) {
     fclose(f); return 0;
 }
 
-// ---------- primitives ----------
 void gfx_clip(int x, int y, int w, int h) {
     clip_x0 = x < 0 ? 0 : x; clip_y0 = y < 0 ? 0 : y;
     clip_x1 = x + w > gfx_w ? gfx_w : x + w; clip_y1 = y + h > gfx_h ? gfx_h : y + h;
@@ -108,6 +106,15 @@ static uint32_t lerp_col(uint32_t a, uint32_t b, int t256) {   // t256: 0..256
         out |= (uint32_t)((ca * (256 - t256) + cb * t256) >> 8) << sh;
     }
     return out;
+}
+void gfx_image(int x, int y, int w, int h, const uint32_t *src, int sw, int sh) {
+    if (w <= 0 || h <= 0 || sw <= 0 || sh <= 0 || !src) return;
+    int x0 = x < clip_x0 ? clip_x0 : x, x1 = x + w > clip_x1 ? clip_x1 : x + w;
+    int y0 = y < clip_y0 ? clip_y0 : y, y1 = y + h > clip_y1 ? clip_y1 : y + h;
+    for (int j = y0; j < y1; j++) {
+        const uint32_t *row = src + (long)((j - y) * sh / h) * sw;
+        for (int i = x0; i < x1; i++) back[j * gfx_w + i] = row[(i - x) * sw / w];
+    }
 }
 void gfx_grad_rect(int x, int y, int w, int h, uint32_t top, uint32_t mid, uint32_t bot) {
     if (h <= 0) return;
@@ -149,7 +156,6 @@ void gfx_tri(int x0, int y0, int x1, int y1, int x2, int y2, uint32_t c) {
     }
 }
 
-// ---------- fonts ----------
 static stbtt_fontinfo fonts[2]; static int font_ok[2];
 typedef struct { uint32_t key; int w, h, xoff, yoff, adv; uint8_t *bmp; } glyph_t;
 #define GCACHE 4096

@@ -65,7 +65,6 @@ int audio_is_audio_file(const char *n) {
     return 0;
 }
 
-// ---------- tags ----------
 static void copy_tag(char *dst, const char *src, int n) { if (n > 255) n = 255; memcpy(dst, src, n); dst[n] = 0; }
 
 static void flac_meta(void *ud, drflac_metadata *m) {
@@ -133,7 +132,6 @@ static void read_id3(const char *path, dec_t *d) {
     free(b);
 }
 
-// ---------- decoders ----------
 static void dec_close(dec_t *d) {
     if (d->kind == DEC_FLAC) drflac_close(d->flac);
     else if (d->kind == DEC_MP3) drmp3_uninit(&d->mp3);
@@ -165,7 +163,6 @@ static int dec_open_file(dec_t *d, const char *path) {
     if (!d->ch || !d->rate) { dec_close(d); return -1; }
     return 0;
 }
-// Reads up to n frames as stereo, 24-bit samples in 32-bit containers (S24_LE).
 static int dec_read(dec_t *d, int32_t *out, int n) {
     static int32_t tmp[PERIOD_FRAMES * 8]; static int16_t tmp16[PERIOD_FRAMES * 8];
     unsigned ch = d->ch > 8 ? 8 : d->ch; uint64_t got = 0;
@@ -199,9 +196,6 @@ static int read_int_file(const char *path, int *out) {
     return 0;
 }
 
-// ---------- output ----------
-// The headphone jack goes through tinyalsa (hw:0,0, 24-bit). Bluetooth goes to an aplay process on the
-// BlueZ ALSA plugin, which accepts only 16-bit; the pipe to it paces us.
 static void pcm_release(void) {
     if (pcm) { pcm_close(pcm); pcm = NULL; }
     if (bt_fd >= 0) {
@@ -209,54 +203,6 @@ static void pcm_release(void) {
         int st; waitpid(bt_pid, &st, 0);
     }
 }
-// static int pcm_ensure(unsigned rate, const char *bt, int target_port) {
-//     if (bt[0]) {
-//         if ((pcm || bt_fd >= 0) && pcm_rate == rate && !strcmp(bt, bt_out)) return 0;
-//         pcm_release();
-//         if (cur_port) { hw_set_output(HW_OUT_OFF); cur_port = 0; }
-//         bt_pid = bt_aplay(bt, rate, &bt_fd);
-//         if (bt_pid < 0) {
-//             bt_fd = -1;
-//             snprintf(err, sizeof err, "Ошибка вывода Bluetooth");
-//             err_output = 1;
-//             return -1;
-//         }
-//         snprintf(bt_out, sizeof bt_out, "%s", bt);
-//         pcm_rate = rate;
-//         return 0;
-//     }
-
-//     if (pcm && pcm_rate == rate && !bt_out[0]) {
-//         if (cur_port != target_port) {
-//             hw_set_output(target_port);
-//             cur_port = target_port;
-//         }
-//         return 0;
-//     }
-
-//     pcm_release();
-//     bt_out[0] = 0;
-//     if (cur_port != target_port) {
-//         hw_set_output(target_port);
-//         cur_port = target_port;
-//         usleep(30000);
-//     }
-
-//     struct pcm_config cfg = {
-//         .channels = 2, .rate = rate, .period_size = PERIOD_FRAMES,
-//         .period_count = PERIOD_COUNT, .format = PCM_FORMAT_S24_LE
-//     };
-//     pcm = pcm_open(0, 0, PCM_OUT, &cfg);
-//     if (!pcm || !pcm_is_ready(pcm)) {
-//         snprintf(err, sizeof err, "Audio output error: %s", pcm ? pcm_get_error(pcm) : "open");
-//         fprintf(stderr, "%s\n", err);
-//         err_output = 1;
-//         pcm_release();
-//         return -1;
-//     }
-//     pcm_rate = rate;
-//     return 0;
-// }
 static int pcm_ensure(unsigned rate, const char *bt, int target_port, unsigned period_frames) {
     if (bt[0]) {
         if ((pcm || bt_fd >= 0) && pcm_rate == rate && !strcmp(bt, bt_out)) return 0;
@@ -324,76 +270,6 @@ static int out_write(int32_t *buf, int n) {
     return 0;
 }
 
-// static unsigned parse_uac_rate(const uint32_t *info, int words, unsigned cur) {
-//     static const unsigned valid[] = { 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000 };
-//     for (int i = 0; i < words; i++) {
-//         for (int j = 0; j < 8; j++) {
-//             if (info[i] == valid[j]) return valid[j];
-//         }
-//     }
-//     return cur ? cur : 48000;
-// }
-
-// static void run_usb_dac(void) {
-//     int ufd = -1;
-//     for (int i = 0; i < 30 && ufd < 0; i++) {
-//         ufd = open("/dev/uac_sa", O_RDWR);
-//         if (ufd < 0) usleep(100000);
-//     }
-//     if (ufd < 0) return;
-
-//     uint64_t prep[32] = { 0 };
-//     ioctl(ufd, 2, prep); // FIGETBSZ (prepare)
-
-//     static int32_t raw[960 * 2]; // static: выровнено по 4 байтам и не нагружает стек потока
-//     uint64_t info[32] = { 0 };
-//     uint64_t start_arg[32] = { 0 };
-
-//     unsigned rate = 48000;
-//     int prepared = 0;
-
-//     for (;;) {
-//         pthread_mutex_lock(&lk);
-//         int active = usb_dac_on && !quit;
-//         pthread_mutex_unlock(&lk);
-//         if (!active) break;
-
-//         memset(info, 0, sizeof info);
-//         if (ioctl(ufd, 0, info) == 0) {
-//             unsigned r = parse_uac_rate((const uint32_t *)info, 64, rate);
-//             if (r != rate || !prepared) {
-//                 rate = r;
-//                 usb_dac_rate = rate;
-//                 ioctl(ufd, 1, start_arg); // FIBMAP (start stream)
-//                 prepared = 1;
-//             }
-//         }
-
-//         int target_port = hw_detect_wired_port();
-//         if (pcm_ensure(rate, "", target_port) != 0) {
-//             usleep(50000);
-//             continue;
-//         }
-
-//         int rd = read(ufd, raw, sizeof raw);
-//         if (rd > 0) {
-//             int frames = rd / 8;
-//             volatile int32_t *vp = raw;
-//             for (int i = 0; i < frames * 2; i++)
-//                 vp[i] = (int32_t)((uint32_t)vp[i] >> 8);
-//             out_write(raw, frames);
-//             last_active = mono_s();
-//         } else {
-//             prepared = 0;
-//             usleep(10000);
-//         }
-//     }
-
-//     close(ufd);
-//     usb_dac_rate = 0;
-//     pcm_release();
-// }
-
 typedef struct {
     uint32_t format;   // 1 = PCM
     uint32_t rate;     // 44100, 48000, 96000, 192000, 384000
@@ -412,7 +288,7 @@ static void run_usb_dac(void) {
     uint64_t arg[32] = { 0 };
     ioctl(ufd, 2, arg); // FIGETBSZ (prepare)
 
-    static int32_t raw[4096 * 2]; // достаточно для 192/384 кГц без дропов
+    static int32_t raw[4096 * 2];
     uac_info_t info;
     unsigned rate = 0;
     int target_port = hw_detect_wired_port();
@@ -449,7 +325,6 @@ static void run_usb_dac(void) {
             last_port_check = now;
         }
 
-        // Период всегда ~10 мс независимо от частоты (441 для 44.1к, 1920 для 192к, 3840 для 384к)
         unsigned period = rate / 100;
         if (period < 480) period = 480;
         if (period > 4096) period = 4096;
@@ -480,7 +355,6 @@ static void run_usb_dac(void) {
     pcm_release();
 }
 
-// ---------- worker ----------
 static void *worker(void *arg) {
     (void)arg;
     static int32_t buf[PERIOD_FRAMES * 2];

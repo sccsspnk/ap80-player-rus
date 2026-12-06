@@ -152,11 +152,8 @@ void hw_set_output(int port) {
 }
 
 int hw_detect_wired_port(void) {
-    // Приоритет 2: 2.5mm балансный выход
     if (read_int("/sys/class/switch/balance/state", 0) > 0)
         return HW_OUT_2_5MM;
-
-    // Приоритет 3: 3.5mm обычный выход (и по умолчанию)
     return HW_OUT_3_5MM;
 }
 

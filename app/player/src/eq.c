@@ -1,35 +1,50 @@
 #include "eq.h"
 #include <math.h>
 
-#define BANDS 5
-// Centre frequencies (Hz) and Q of the bands.
-static const double band_hz[BANDS] = { 60.0, 250.0, 1000.0, 4000.0, 12000.0 };
-static const double band_q = 1.0;
+#define BANDS EQ_BANDS
+// Centre frequencies (Hz) of the ten octave bands and their Q (one octave wide).
+static const double band_hz[BANDS] = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
+static const double band_q = 1.41;
 
-// Gains per preset, in dB, for the bands above.
-static const float preset_db[EQ_PRESETS][BANDS] = {
-    { 0, 0, 0, 0, 0 },            // off (bypass)
-    { 6, 4, 1, 0, 0 },            // bass
-    { 4, 2, -1, 2, 4 },           // rock
-    { -2, 0, 3, 4, 1 },           // vocal
-    { 0, 0, 0, 3, 6 },            // treble
+// Our own mapping of the eight MSEB-style controls onto the bands (dB per step). HiBy's exact
+// curves are not published; these shapes follow the names of the controls.
+static const float mseb_map[MSEB_N][BANDS] = {
+    { 0.5f, 0.5f, 0.4f, 0.2f, 0.0f, 0.0f, -0.2f, -0.3f, -0.4f, -0.5f },  // overall temperature (warm <-> bright)
+    { 1.0f, 1.0f, 0.6f, 0.2f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },     // bass extension (sub bass)
+    { 0.2f, 0.5f, 1.0f, 0.6f, 0.2f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },     // bass texture (mid bass)
+    { 0.0f, 0.0f, 0.2f, 0.6f, 1.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f },     // note thickness (lower mids)
+    { 0.0f, 0.0f, 0.0f, 0.2f, 0.5f, 1.0f, 1.0f, 0.5f, 0.0f, 0.0f },     // voice (presence)
+    { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.2f, 0.6f, 1.0f, 0.6f },     // sibilance LF/HF
+    { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.2f, 0.5f, 0.8f, 0.6f, 0.3f },     // impulse response (attack)
+    { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.2f, 0.6f, 1.0f },     // air
 };
-static const char *preset_names[EQ_PRESETS] = { "Выкл", "Басы", "Рок", "Вокал", "Высокие" };
 
-// Requested by the UI (volatile: the audio thread picks it up on its next period).
-static volatile int want_preset;
-// What the filters are currently computed for.
-static int cur_preset = -1;
-static unsigned cur_rate;
+static volatile float gain_db[BANDS];        // total gain per band, set by the UI
+static volatile int gains_ver, bypass_on;
+static int cur_ver = -1; static unsigned cur_rate;
+static int active;                            // any band is not 0 dB
 
 typedef struct { double b0, b1, b2, a1, a2; } biquad_t;
 static biquad_t bq[BANDS];
 // Per channel and band: the last two inputs and outputs.
 static float st_x[2][BANDS][2], st_y[2][BANDS][2];
 
-void eq_set_preset(int p) { if (p >= 0 && p < EQ_PRESETS) want_preset = p; }
-int eq_preset(void) { return want_preset; }
-const char *eq_name(int p) { return p >= 0 && p < EQ_PRESETS ? preset_names[p] : preset_names[0]; }
+void eq_set_gains(const float *g) {
+    for (int b = 0; b < BANDS; b++) {
+        float v = g[b];
+        gain_db[b] = v > 12.0f ? 12.0f : v < -12.0f ? -12.0f : v;
+    }
+    gains_ver = gains_ver + 1;
+}
+void eq_set_bypass(int on) { bypass_on = on ? 1 : 0; gains_ver = gains_ver + 1; }
+
+void eq_mseb_contrib(const float *p, float *out) {
+    for (int b = 0; b < BANDS; b++) {
+        float s = 0;
+        for (int i = 0; i < MSEB_N; i++) s += p[i] * mseb_map[i][b];
+        out[b] = s;
+    }
+}
 
 void eq_reset(void) {
     for (int c = 0; c < 2; c++)
@@ -51,19 +66,25 @@ static void design(int band, double db, unsigned rate) {
     f->a2 = (1.0 - alpha / A) / a0;
 }
 
-static void recompute(unsigned rate, int preset) {
-    for (int b = 0; b < BANDS; b++) design(b, preset_db[preset][b], rate);
+static void recompute(unsigned rate) {
+    int any = 0;
+    for (int b = 0; b < BANDS; b++) {
+        double g = gain_db[b];
+        if (g != 0.0) any = 1;
+        design(b, g, rate);
+    }
     eq_reset();
-    cur_preset = preset; cur_rate = rate;
+    active = any;
+    cur_ver = gains_ver; cur_rate = rate;
 }
 
 void eq_process(int32_t *buf, int frames, unsigned rate) {
-    int p = want_preset;
-    if (p == 0) return;                              // bypass: no work at all
-    if (p != cur_preset || rate != cur_rate) {
+    if (bypass_on) return;                           // DSD: no work at all
+    if (gains_ver != cur_ver || rate != cur_rate) {
         if (!rate) return;
-        recompute(rate, p);
+        recompute(rate);
     }
+    if (!active) return;                             // all bands at 0 dB
     const float scale = 1.0f / 8388608.0f;           // 2^23: 24-bit full scale
     for (int i = 0; i < frames; i++) {
         for (int c = 0; c < 2; c++) {

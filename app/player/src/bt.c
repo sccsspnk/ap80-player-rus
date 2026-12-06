@@ -16,13 +16,11 @@ static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static pthread_t th;
 static bt_status_t S; static int gen;
-// pending requests for the worker
 static int want_power = -1, want_scan, want_list;
 static char want_pair[18], want_forget[18], want_connect[18], want_disconnect[18];
 
 static void changed(void) { gen++; }   // with lk held
 
-// Runs a shell command, collecting stdout+stderr into out. Returns the exit status.
 static int run(const char *cmd, char *out, int n) {
     char full[512]; snprintf(full, sizeof full, "%s 2>&1", cmd);
     FILE *p = popen(full, "r"); if (!p) { if (out) out[0] = 0; return -1; }

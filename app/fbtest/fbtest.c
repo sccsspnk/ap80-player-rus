@@ -1,4 +1,3 @@
-// Dummy test: draw a pattern on /dev/fb0, then log key/touch events for N seconds.
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -13,7 +12,6 @@
 #include <linux/input.h>
 
 static uint32_t *fb; static int W, H, S;
-// Panel scans 480-px lines top->bottom, first line at the RIGHT edge.
 #define PW 360
 #define PH 480
 static inline void px(int x, int y, uint32_t c) { if (x >= 0 && x < PW && y >= 0 && y < PH) fb[(PW - 1 - x) * PH + y] = c; }

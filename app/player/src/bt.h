@@ -1,5 +1,3 @@
-// Bluetooth control. The stock init scripts already run BlueZ 4 (bluetoothd, bt-agent); we drive it
-// with its command-line tools on a worker thread so the UI never waits for them.
 #pragma once
 #include <sys/types.h>
 
@@ -23,7 +21,4 @@ void bt_disconnect(const char *mac);
 int bt_gen(void);                            // changes whenever the status changes
 void bt_status(bt_status_t *st);
 const char *bt_name(const bt_status_t *st, const char *mac);   // NULL if not paired
-
-// Starts aplay on the device's ALSA "bluetooth" pcm (A2DP, codec chosen by the plugin), reading
-// raw S16_LE stereo at this rate from the returned pipe. Returns the pid, or -1.
 pid_t bt_aplay(const char *mac, unsigned rate, int *fd);
