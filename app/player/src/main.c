@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <poll.h>
 #include <time.h>
+#include <math.h>
 #include <dirent.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -32,8 +33,14 @@
 #define C_LINE   0x2a2e37
 #define C_TEXT   0xffffff
 #define C_DIM    0xb4b9c4
-#define C_ACCENT 0xff8a3d
+#define C_ACCENT 0x05a1de   // iPod blue (was orange 0xff8a3d)
 #define C_PRESS  0x2b303b
+// iPod classic selection and scrubber colours, sampled from the reference photo:
+// the selected row runs light blue (top) to deep blue (bottom); the scrubber uses the same blue.
+#define IPOD_SEL_TOP 0x2db9ee
+#define IPOD_SEL_MID 0x05a1de
+#define IPOD_SEL_BOT 0x0090d2
+#define C_SCRUB      0x05a1de
 
 // ---------- settings / state ----------
 static struct {
@@ -254,6 +261,16 @@ static void draw_shuffle_icon(int cx, int cy, int s, uint32_t c) {
     gfx_tri(x1 - 2, y0 - 4, x1 + 4, y0, x1 - 2, y0 + 4, c);
     gfx_tri(x1 - 2, y1 - 4, x1 + 4, y1, x1 - 2, y1 + 4, c);
 }
+// Gear icon from primitives (the U+2699 glyph is missing from the fonts on the card).
+static void draw_gear(int cx, int cy, int r, uint32_t c, uint32_t hole) {
+    gfx_circle(cx, cy, r, c);
+    for (int k = 0; k < 8; k++) {                        // 8 teeth around the rim
+        double a = k * 3.14159265358979 / 4;
+        int tx = cx + (int)(cos(a) * r * 0.95), ty = cy + (int)(sin(a) * r * 0.95);
+        gfx_circle(tx, ty, r / 4 > 1 ? r / 4 : 2, c);
+    }
+    gfx_circle(cx, cy, r * 45 / 100, hole);              // centre hole
+}
 // Top y that vertically centers a line of text of this size on cy.
 static int vc(int px, int cy) { return cy - T(px) * 29 / 50; }
 static void text_vc(int font, int px, int x, int cy, int maxw, uint32_t c, const char *s) { gfx_text(font, px, x, vc(px, cy), maxw, c, s); }
@@ -322,11 +339,7 @@ static void draw_tray(void) {
         } else { lmax = w - 8; if (lw > lmax) lw = lmax; icx = cx; icy = y + 32; lx = cx - lw / 2; ly = y + 56 + (lh - T(19)) / 4; }
         if (i == SCR_PLAYER) { gfx_circle(icx, icy, isz / 2, c); draw_play_icon(icx + 2, icy, isz / 2, C_PANEL); }
         else if (i == SCR_LIBRARY) draw_folder_icon(icx - isz / 2, icy - isz * 3 / 8, isz, c);
-        else {  // U+2699 gear, icon-sized regardless of text size
-            gfx_set_text_scale(100);
-            gfx_text(FONT_REG, 36, icx - gfx_text_w(FONT_REG, 36, "\xe2\x9a\x99") / 2, icy - 23, 0, c, "\xe2\x9a\x99");
-            gfx_set_text_scale(o > 125 ? 125 : o);
-        }
+        else draw_gear(icx, icy, isz / 2, c, C_PANEL);
         gfx_text(FONT_BOLD, 19, lx, ly, lmax, active ? C_ACCENT : C_TEXT, labels[i]);
         add_button(x, y, w, th, B_TAB, i);
     }
@@ -410,18 +423,22 @@ static void draw_library(void) {
             entry_t *e = &ents[arg];
             char name[512]; snprintf(name, sizeof name, "%s", e->name);
             int playing_this = 0;
-            if (e->is_dir) draw_folder_icon(20, mid - 12, 32, C_DIM);
-            else {
+            if (!e->is_dir) {
                 char full[PATH_MAXLEN]; snprintf(full, sizeof full, "%s/%s", cfg.browse, e->name);
                 playing_this = st.has_queue && !strcmp(full, st.path);
+            }
+            // Background first, so it does not cover the icon or the text drawn after it.
+            if (playing_this) gfx_grad_rect(0, y, gfx_w, rh - 1, IPOD_SEL_TOP, IPOD_SEL_MID, IPOD_SEL_BOT);
+            if (e->is_dir) draw_folder_icon(20, mid - 12, 32, C_DIM);
+            else {
                 strip_ext(name);
                 int o = gfx_text_scale(); gfx_set_text_scale(100);
-                gfx_text(FONT_REG, 28, 24, mid - 18, 0, playing_this ? C_ACCENT : C_DIM, "\xe2\x99\xaa");  // U+266A note
+                gfx_text(FONT_REG, 28, 24, mid - 18, 0, playing_this ? C_TEXT : C_DIM, "\xe2\x99\xaa");  // U+266A note
                 gfx_set_text_scale(o);
             }
             int maxw = gfx_w - LIST_X - (e->is_dir ? 40 : 16);
             int n = gfx_text_lines(FONT_REG, NAME_PX, maxw, 2, name);
-            gfx_text_wrap(FONT_REG, NAME_PX, LIST_X, vc(NAME_PX, mid) - (n - 1) * nlh / 2, maxw, 2, playing_this ? C_ACCENT : C_TEXT, name);
+            gfx_text_wrap(FONT_REG, NAME_PX, LIST_X, vc(NAME_PX, mid) - (n - 1) * nlh / 2, maxw, 2, C_TEXT, name);
             if (e->is_dir) { int o = gfx_text_scale(); gfx_set_text_scale(100); gfx_text(FONT_BOLD, 28, gfx_w - 32, mid - 18, 0, C_DIM, "\xe2\x80\xba"); gfx_set_text_scale(o); }  // U+203A ›
         }
         gfx_rect(LIST_X, y + rh - 1, gfx_w - LIST_X, 1, C_LINE);
@@ -470,13 +487,14 @@ static void draw_player(void) {
     double frac = st.dur > 0 ? st.pos / st.dur : 0;
     if (scrub_active) frac = (double)(scrub_x - m) / w;   // follow the finger until release
     if (frac > 1) frac = 1; if (frac < 0) frac = 0;
-    gfx_rrect(m, py, w, 8, 4, C_LINE); gfx_rrect(m, py, (int)(w * frac), 8, 4, C_ACCENT);
-    gfx_circle(m + (int)(w * frac), py + 4, scrub_active ? 15 : 10, scrub_active ? C_ACCENT : C_TEXT);
+    gfx_rrect(m, py, w, 8, 4, C_LINE);
+    if ((int)(w * frac) > 0) gfx_grad_rect(m, py, (int)(w * frac), 8, IPOD_SEL_TOP, IPOD_SEL_MID, IPOD_SEL_BOT);
+    gfx_circle(m + (int)(w * frac), py + 4, scrub_active ? 15 : 10, scrub_active ? C_SCRUB : C_TEXT);
     add_button(0, py - 20, gfx_w, 48, B_SEEK, 0);
     char t1[16], t2[16]; fmt_time(t1, sizeof t1, scrub_active ? frac * st.dur : st.pos); fmt_time(t2, sizeof t2, st.dur);
-    gfx_text(FONT_BOLD, 19, m, py + 16, 0, scrub_active ? C_ACCENT : C_DIM, t1);
+    gfx_text(FONT_BOLD, 19, m, py + 16, 0, scrub_active ? C_SCRUB : C_DIM, t1);
     gfx_text(FONT_BOLD, 19, m + w - gfx_text_w(FONT_BOLD, 19, t2), py + 16, 0, C_DIM, t2);
-
+    
     char info[96];
     if (st.rate) snprintf(info, sizeof info, "%d / %d   ·   %s %.1f кГц %d бит", st.index + 1, st.count, st.format, st.rate / 1000.0, st.bits);
     else snprintf(info, sizeof info, "%d / %d", st.index + 1, st.count);
@@ -544,8 +562,9 @@ static void draw_settings(void) {
     };
     int nrows = sizeof rows / sizeof rows[0], m = 18, bw = gfx_w - 2 * m;
     int llh = LH(FONT_REG, LABEL_PX), vlh = LH(FONT_BOLD, VALUE_PX);
-    int bs = T(30) + 18; if (bs < 48) bs = 48;             // -/+ button size
-    int ctl_w = 2 * bs + T(22) * 3 + 20;                   // "-  100%  +"
+    int bs = T(18) + 12; if (bs < 36) bs = 36;             // -/+ button size (smaller, so the row fits)
+    int ctl_vw = gfx_text_w(FONT_BOLD, VALUE_PX, "100%");  // widest value the -/+ rows show
+    int ctl_w = 2 * bs + ctl_vw + 24;                      // "-  100%  +" without wasted space
     // pass 0 measures, pass 1 draws
     int y0 = top - scroll[SCR_SETTINGS], y = y0;
     for (int pass = 0; pass < 2; pass++) {
@@ -578,9 +597,9 @@ static void draw_settings(void) {
                 text_vc(FONT_REG, LABEL_PX, m, lcy, stacked ? bw : gfx_w - 2 * m - right_w - 16, dim ? C_DIM : C_TEXT, rows[i].label);
                 if (kind == 1) {
                     int xp = gfx_w - m - bs, xm = gfx_w - m - ctl_w;
-                    gfx_rrect(xm, ccy - bs / 2, bs, bs, 10, C_PANEL); text_center(FONT_BOLD, 30, xm + bs / 2, ccy, 0, C_ACCENT, "\xe2\x88\x92");
-                    gfx_rrect(xp, ccy - bs / 2, bs, bs, 10, C_PANEL); text_center(FONT_BOLD, 30, xp + bs / 2, ccy, 0, C_ACCENT, "+");
-                    text_center(FONT_BOLD, 22, (xm + bs + xp) / 2, ccy, 0, C_TEXT, v);
+                    gfx_rrect(xm, ccy - bs / 2, bs, bs, 10, C_PANEL); text_center(FONT_BOLD, 22, xm + bs / 2, ccy, 0, C_ACCENT, "\xe2\x88\x92");
+                    gfx_rrect(xp, ccy - bs / 2, bs, bs, 10, C_PANEL); text_center(FONT_BOLD, 22, xp + bs / 2, ccy, 0, C_ACCENT, "+");
+                    text_center(FONT_BOLD, VALUE_PX, (xm + bs + xp) / 2, ccy, 0, C_TEXT, v);
                     add_button(xm - 12, y, bs + 24, rh, B_SET_DEC, rows[i].id);
                     add_button(xp - 12, y, bs + 24 + m, rh, B_SET_INC, rows[i].id);
                 } else {
@@ -607,7 +626,7 @@ static void draw_settings(void) {
                  adb ? "выключить" : "включить");
         y += big_button(m, y, bw, C_PANEL, FONT_REG, C_TEXT, adb_label, B_ADB, pass) + 14;
         y += big_button(m, y, bw, C_PANEL, FONT_REG, C_TEXT, "Перезагрузить", B_REBOOT, pass) + 14;
-        y += big_button(m, y, bw, C_PANEL, FONT_REG, 0xff6a6a, "Выключить (или удерживать питание)", B_POWEROFF, pass) + 14;
+        y += big_button(m, y, bw, C_PANEL, FONT_REG, 0xff6a6a, "Выключить", B_POWEROFF, pass) + 14;
         y += LH(FONT_REG, 16) + 20;
         if (!pass) content_h[SCR_SETTINGS] = y - y0;
     }

@@ -38,3 +38,5 @@ int gfx_text(int font, int px, int x, int y, int maxw, uint32_t c, const char *s
 // Word-wraps into at most max_lines lines; the last line gets an ellipsis. Returns the number of lines drawn.
 int gfx_text_wrap(int font, int px, int x, int y, int maxw, int max_lines, uint32_t c, const char *s);
 int gfx_text_lines(int font, int px, int maxw, int max_lines, const char *s);  // lines gfx_text_wrap would use
+// Vertical gradient: top -> mid over the upper half, mid -> bot over the lower half.
+void gfx_grad_rect(int x, int y, int w, int h, uint32_t top, uint32_t mid, uint32_t bot);

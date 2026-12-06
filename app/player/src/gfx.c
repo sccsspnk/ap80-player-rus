@@ -101,6 +101,23 @@ void gfx_rect(int x, int y, int w, int h, uint32_t c) {
     int y0 = y < clip_y0 ? clip_y0 : y, y1 = y + h > clip_y1 ? clip_y1 : y + h;
     for (int j = y0; j < y1; j++) for (int i = x0; i < x1; i++) back[j * gfx_w + i] = c;
 }
+static uint32_t lerp_col(uint32_t a, uint32_t b, int t256) {   // t256: 0..256
+    uint32_t out = 0;
+    for (int sh = 16; sh >= 0; sh -= 8) {
+        int ca = (a >> sh) & 255, cb = (b >> sh) & 255;
+        out |= (uint32_t)((ca * (256 - t256) + cb * t256) >> 8) << sh;
+    }
+    return out;
+}
+void gfx_grad_rect(int x, int y, int w, int h, uint32_t top, uint32_t mid, uint32_t bot) {
+    if (h <= 0) return;
+    int half = h / 2 > 0 ? h / 2 : 1, rest = h - half > 0 ? h - half : 1;
+    for (int j = 0; j < h; j++) {
+        uint32_t c = j < half ? lerp_col(top, mid, j * 256 / half)
+                              : lerp_col(mid, bot, (j - half) * 256 / rest);
+        gfx_rect(x, y + j, w, 1, c);
+    }
+}
 void gfx_rrect(int x, int y, int w, int h, int r, uint32_t c) {
     if (r * 2 > h) r = h / 2; if (r * 2 > w) r = w / 2;
     gfx_rect(x + r, y, w - 2 * r, h, c);
