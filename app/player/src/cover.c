@@ -6,6 +6,16 @@
 #include <libavformat/avformat.h>
 #include <libavutil/dict.h>
 #include <libavutil/pixdesc.h>
+#include <stdarg.h>
+
+#define COVER_LOG "/mnt/sd_0/ap80dev/cover.log"
+// Failures are written to the card, so a missing cover can be explained without a debugger.
+static void cover_log(const char *path, const char *why) {
+    FILE *f = fopen(COVER_LOG, "a");
+    if (!f) return;
+    fprintf(f, "%s: %s\n", why, path);
+    fclose(f);
+}
 
 static int read_file(const char *path, uint8_t **data, size_t *len) {
     FILE *f = fopen(path, "rb");
@@ -26,7 +36,7 @@ static int read_file(const char *path, uint8_t **data, size_t *len) {
 static int embedded_cover(const char *path, uint8_t **data, size_t *len) {
     AVFormatContext *fc = NULL;
     int rc = -1;
-    if (avformat_open_input(&fc, path, NULL, NULL) != 0) return -1;
+    if (avformat_open_input(&fc, path, NULL, NULL) != 0) { cover_log(path, "open failed"); return -1; }
     avformat_find_stream_info(fc, NULL);
     for (unsigned i = 0; i < fc->nb_streams && rc; i++) {
         AVStream *st = fc->streams[i];
@@ -113,7 +123,7 @@ static int decode_image(const uint8_t *buf, size_t len, AVFrame **out) {
     else if (len > 8 && buf[0] == 0x89 && buf[1] == 'P' && buf[2] == 'N' && buf[3] == 'G') id = AV_CODEC_ID_PNG;
     if (id == AV_CODEC_ID_NONE) return -1;
     codec = avcodec_find_decoder(id);
-    if (!codec) return -1;
+    if (!codec) { cover_log("", id == AV_CODEC_ID_PNG ? "no PNG decoder in this FFmpeg build" : "no JPEG decoder in this FFmpeg build"); return -1; }
     cc = avcodec_alloc_context3(codec);
     pkt = av_packet_alloc();
     fr = av_frame_alloc();
@@ -140,8 +150,11 @@ int cover_load(const char *path, uint32_t *dst, int w, int h) {
     const AVPixFmtDescriptor *d;
     int full, sw, sh, x, y, bw = w, bh = h, dw, dh, ox, oy;
 
-    if (embedded_cover(path, &buf, &len) != 0 && folder_cover(path, &buf, &len) != 0) return 0;
-    if (decode_image(buf, len, &fr) != 0) { free(buf); return 0; }
+    if (embedded_cover(path, &buf, &len) != 0 && folder_cover(path, &buf, &len) != 0) {
+        cover_log(path, "no picture (no tag picture, no cover.jpg/folder.jpg/front.jpg next to it)");
+        return 0;
+    }
+    if (decode_image(buf, len, &fr) != 0) { cover_log(path, "picture not decoded"); free(buf); return 0; }
     free(buf);
 
     d = av_pix_fmt_desc_get(fr->format);
