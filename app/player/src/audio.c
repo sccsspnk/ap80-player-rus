@@ -248,8 +248,8 @@ static int pcm_ensure(unsigned rate, const char *bt, int target_port, unsigned p
     pcm_rate = rate;
     return 0;
 }
-static int out_write(int32_t *buf, int n) {
-    eq_process(buf, n, pcm_rate);
+static int out_write(int32_t *buf, int n, int eq) {
+    if (eq) eq_process(buf, n, pcm_rate);
     if (pcm) {
         if (pcm_writei(pcm, buf, n) >= 0) return 0;
         fprintf(stderr, "pcm_writei: %s\n", pcm_get_error(pcm)); pcm_release(); return 0;   // reopened on the next period
@@ -342,7 +342,7 @@ static void run_usb_dac(void) {
                 for (int i = 0; i < frames * 2; i++) {
                     vp[i] = (int32_t)((uint32_t)vp[i] >> 8);
                 }
-                out_write(raw, frames);
+                out_write(raw, frames, 0);
                 last_active = now;
             }
         } else {
@@ -407,7 +407,7 @@ static void *worker(void *arg) {
         int n = 0, ok = pcm_ensure(rate, bt, target_port, PERIOD_FRAMES) == 0;
         if (ok) {
             n = dec_read(&dec, buf, PERIOD_FRAMES);
-            if (n > 0 && out_write(buf, n)) ok = 0;
+            if (n > 0 && out_write(buf, n, 1)) ok = 0;
         }
         pthread_mutex_lock(&lk);
         last_active = mono_s();

@@ -6,6 +6,8 @@
 #include "library.h"
 #include "eq.h"
 #include "cover.h"
+#include "search.h"
+#include "diag.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -140,6 +142,12 @@ static void load_state(void) {
 
 typedef struct { char *name; int is_dir; } entry_t;
 static entry_t *ents; static int nents, has_audio_here, lib_gen;
+static srch_t cur_q;                       // the search query, compiled (cur_q.nw = its words)
+static int srch_on, srch_kbd;              // search is open; its keypad is shown
+static int *vis, nvis;                     // file mode: the entries of this folder that match the query
+static int cover_full;                     // the cover of the playing track is shown at full size
+static int filtering(void) { return srch_on && cur_q.nw > 0; }
+static void vis_rebuild(void);
 
 static int hidden(const char *n) {
     return n[0] == '.' || !strcmp(n, "ap80dev") || !strcmp(n, "book") || !strcmp(n, "screensavers") || !strcmp(n, "System Volume Information") || !strcmp(n, "$RECYCLE.BIN") || !strcmp(n, "LOST.DIR");
@@ -168,6 +176,7 @@ static void lib_load(const char *dir) {
     closedir(d);
     qsort(ents, nents, sizeof *ents, ent_cmp);
     lib_gen++;
+    vis_rebuild();
 }
 
 typedef struct { char **v; int n, cap; } strvec_t;
@@ -222,15 +231,16 @@ static int forget_armed = -1; static long forget_until;   // "Forget" needs a se
 static char pending_select[18];                    // use this device once pairing finishes
 
 typedef struct { int x, y, w, h, id, arg; } button_t;
-static button_t buttons[128]; static int nbuttons;
+static button_t buttons[256]; static int nbuttons;
 enum { B_NONE, B_BACK_DIR, B_PLAY_ALL, B_SHUFFLE_ALL, B_ENTRY, B_TAB, B_PLAYPAUSE, B_NEXT, B_PREV,
        B_SEEK, B_SET_DEC, B_SET_INC, B_SET_CYCLE, B_STOCK, B_POWEROFF, B_REBOOT, B_USB_STORAGE, B_USB_CHARGE, B_USB_DONE, B_USB_DAC, B_USB_DAC_DONE,
        B_BT_BACK, B_BT_POWER, B_BT_DEV, B_BT_FORGET, B_BT_SCAN, B_BT_FOUND, B_ADB, B_SHUFFLE, B_LIB_VIEW, B_GROUP, B_GTRACK, B_GROUP_PLAY, B_LIB_SCAN, B_LIB_ALL, B_LIB_FMT, B_META,
-       B_EQ_BACK, B_EQ_TAB, B_EQ_BAND, B_EQ_MSEB, B_EQ_RESET };
+       B_EQ_BACK, B_EQ_TAB, B_EQ_BAND, B_EQ_MSEB, B_EQ_RESET,
+       B_SEARCH_OPEN, B_SEARCH_CLOSE, B_SEARCH_FIELD, B_KEY, B_LIB_LIKES, B_LIKE_NOW, B_LIKE_TRACK, B_LIKE_FILE, B_COVER };
 enum { S_BT, S_TEXTSIZE, S_BRIGHT, S_TIMEOUT, S_AUTOOFF, S_AUTOROT, S_ORIENT, S_MAXVOL, S_VOLSTEP, S_FILTER, S_RESUME, S_LIBMODE, S_EQ };
 
 static long now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000L + t.tv_nsec / 1000000; }
-static void add_button(int x, int y, int w, int h, int id, int arg) { if (nbuttons < 128) buttons[nbuttons++] = (button_t){ x, y, w, h, id, arg }; }
+static void add_button(int x, int y, int w, int h, int id, int arg) { if (nbuttons < 256) buttons[nbuttons++] = (button_t){ x, y, w, h, id, arg }; }
 static button_t *hit(int x, int y) {
     for (int i = nbuttons - 1; i >= 0; i--) { button_t *b = &buttons[i]; if (x >= b->x && x < b->x + b->w && y >= b->y && y < b->y + b->h) return b; }
     return NULL;
@@ -251,8 +261,31 @@ static int tray_h(void) {
     int o = cap_scale(125), lh = LH(FONT_BOLD, 19); gfx_set_text_scale(o);
     return landscape() ? (lh + 46 > 72 ? lh + 46 : 72) : 58 + lh + 10;
 }
+// The search keypad takes the place of the tray: 3 x 4 keys in portrait, 6 x 2 in landscape.
+static int kp_cols(void) { return landscape() ? 6 : 3; }
+static int kp_rows(void) { return landscape() ? 2 : 4; }
+static int kp_key_h(void) {
+    int o = cap_scale(125), h;
+    if (landscape()) h = LH(FONT_BOLD, 22) + LH(FONT_REG, 14) + 8;               // digit above its letters
+    else { int a = LH(FONT_BOLD, 22), b = LH(FONT_REG, 14); h = (a > b ? a : b) + 14; }   // side by side
+    gfx_set_text_scale(o);
+    return h;
+}
+static int kp_h(void) { return 8 + kp_rows() * kp_key_h() + (kp_rows() - 1) * 6 + 8; }
+static int kp_top(void) { return gfx_h - kp_h(); }
+static int kp_visible(void) { return srch_on && srch_kbd && screen == SCR_LIBRARY && !usb_mode; }
+// Key order: 1..9, then backspace, 0 and clear.
+static const int kp_keys[12] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, KEY_BACK, 0, KEY_LANG };
+static void kp_rect(int i, int *x, int *y, int *w, int *h) {
+    int cols = kp_cols(), gap = 6, pad = 8;
+    int kw = (gfx_w - 2 * pad - (cols - 1) * gap) / cols, kh = kp_key_h();
+    *x = pad + (i % cols) * (kw + gap);
+    *y = kp_top() + pad + (i / cols) * (kh + gap);
+    *w = kw; *h = kh;
+}
+
 static int content_y(void) { return status_h(); }
-static int content_bottom(void) { return usb_mode ? gfx_h : gfx_h - tray_h(); }
+static int content_bottom(void) { return usb_mode ? gfx_h : kp_visible() ? kp_top() : gfx_h - tray_h(); }
 
 static void draw_chevron_left(int x, int y, int s, uint32_t c, uint32_t bg) {
     gfx_tri(x + s / 2, y - s / 2, x, y, x + s / 2, y + s / 2, c);
@@ -342,7 +375,7 @@ static void draw_status_bar(void) {
 
 // Bottom tray: Library / Player / Settings.
 static void draw_tray(void) {
-    int o = cap_scale(125);
+    int o = cap_scale(100);   // labels stay at normal size so each of the three cells fits its word
     int th = tray_h(), y = gfx_h - th, w = gfx_w / 3, lh = LH(FONT_BOLD, 19);
     gfx_rect(0, y, gfx_w, th, C_PANEL);
     gfx_rect(0, y, gfx_w, 1, C_LINE);
@@ -351,10 +384,10 @@ static void draw_tray(void) {
         int x = i * w, active = screen == i, cx = x + w / 2;
         uint32_t c = active ? C_ACCENT : C_DIM;
         if (active) { gfx_rect(x + 12, y, w - 24, 4, C_ACCENT); }
-        int isz = 30, lw = gfx_text_w(FONT_BOLD, 19, labels[i]);
+        int isz = landscape() ? 24 : 30, lw = gfx_text_w(FONT_BOLD, 19, labels[i]);
         int icx, icy, lx, ly, lmax;
         if (landscape()) {
-            lmax = w - isz - 22; if (lw > lmax) lw = lmax;
+            lmax = w - isz - 16; if (lw > lmax) lw = lmax;
             int tot = isz + 10 + lw; icx = cx - tot / 2 + isz / 2; icy = y + th / 2; lx = icx + isz / 2 + 10; ly = vc(19, y + th / 2);
         } else { lmax = w - 8; if (lw > lmax) lw = lmax; icx = cx; icy = y + 32; lx = cx - lw / 2; ly = y + 56 + (lh - T(19)) / 4; }
         if (i == SCR_PLAYER) { gfx_circle(icx, icy, isz / 2, c); draw_play_icon(icx + 2, icy, isz / 2, C_PANEL); }
@@ -379,30 +412,145 @@ static void finish_scroll(int page, int top, int view) {
 #define LIST_X 70         // text column in lists
 #define NAME_PX 22
 
+// Heart from primitives. An outline is a smaller heart in the background colour inside the bigger one.
+static void fill_heart(int cx, int cy, int s, uint32_t c) {
+    int r = s / 4 > 1 ? s / 4 : 2, ty = cy - s / 8;
+    gfx_circle(cx - r, ty, r, c);
+    gfx_circle(cx + r, ty, r, c);
+    gfx_tri(cx - 2 * r, ty, cx + 2 * r, ty, cx, cy + s / 2, c);
+}
+static void draw_heart(int cx, int cy, int s, int filled, uint32_t c, uint32_t bg) {
+    if (filled) fill_heart(cx, cy, s, c);
+    else { fill_heart(cx, cy, s, c); fill_heart(cx, cy, s - 6, bg); }
+}
+// Magnifier for the search button.
+static void draw_search_icon(int cx, int cy) {
+    gfx_circle(cx - 3, cy - 3, 9, C_TEXT);
+    gfx_circle(cx - 3, cy - 3, 6, C_BG);
+    for (int k = 0; k < 8; k++) gfx_rect(cx + 3 + k, cy + 3 + k, 3, 3, C_TEXT);
+}
+static void draw_backspace_icon(int cx, int cy, uint32_t c) {
+    gfx_tri(cx - 10, cy, cx - 1, cy - 9, cx - 1, cy + 9, c);
+    gfx_rect(cx - 1, cy - 4, 11, 8, c);
+}
+
+// The query in the header while searching. The end of a long query is shown; a cursor while the keypad is open.
+static void draw_search_field(int x, int top, int hh) {
+    int o = cap_scale(125), fh = hh - 16, fy = top + (hh - fh) / 2, fw = gfx_w - x - 14;
+    int ty = fy + fh / 2, maxw = fw - 24, n = kin_len(), from = 0, lh = LH(FONT_REG, 22);
+    char s[SEARCH_MAX * 4 + 8];
+    gfx_rrect(x, fy, fw, fh, 10, C_PANEL);
+    for (;;) {
+        kin_utf8_from(from, s, sizeof s);
+        if (from >= n || gfx_text_w(FONT_REG, 22, s) <= maxw) break;
+        from++;
+    }
+    int tw = 0;
+    if (n) { text_vc(FONT_REG, 22, x + 12, ty, maxw, C_TEXT, s); tw = gfx_text_w(FONT_REG, 22, s); if (tw > maxw) tw = maxw; }
+    else if (!srch_kbd) text_vc(FONT_REG, 22, x + 12, ty, maxw, C_DIM, "Поиск");
+    if (srch_kbd) gfx_rect(x + 12 + tw + 2, ty - lh / 2, 2, lh, C_ACCENT);
+    add_button(x, fy, fw, fh, B_SEARCH_FIELD, 0);
+    gfx_set_text_scale(o);
+}
+
+// The keypad: digits with their letters, backspace, 0 and clear. Taps between the keys do nothing.
+static void draw_keypad(void) {
+    int o = cap_scale(125), top = kp_top();
+    gfx_rect(0, top, gfx_w, kp_h(), C_PANEL);
+    gfx_rect(0, top, gfx_w, 1, C_LINE);
+    add_button(0, top, gfx_w, kp_h(), B_NONE, 0);
+    for (int i = 0; i < 12; i++) {
+        int key, x, y, w, h;
+        key = kp_keys[i];
+        kp_rect(i, &x, &y, &w, &h);
+        gfx_rrect(x, y, w, h, 10, C_LINE);
+        int cx = x + w / 2, cy = y + h / 2;
+        if (key == KEY_BACK) draw_backspace_icon(cx, cy, C_TEXT);
+        else if (key == KEY_LANG) text_center(FONT_BOLD, 19, cx, cy, w - 8, C_ACCENT, kin_lang() ? "EN" : "RU");
+        else {
+            char d[2] = { (char)('0' + key), 0 };
+            const char *letters = kin_letters(key);
+            if (landscape()) {                       // digit above its letters
+                text_center(FONT_BOLD, 22, cx, y + h * 2 / 5, w - 6, C_TEXT, d);
+                text_center(FONT_REG, 14, cx, y + h * 4 / 5 - 2, w - 6, C_DIM, letters);
+            } else {                                 // digit and letters side by side
+                int dw = gfx_text_w(FONT_BOLD, 22, d), lw = gfx_text_w(FONT_REG, 14, letters), gap = 6;
+                int tot = dw + gap + lw; if (tot > w - 8) tot = w - 8;
+                int x0 = cx - tot / 2;
+                text_vc(FONT_BOLD, 22, x0, cy, dw, C_TEXT, d);
+                text_vc(FONT_REG, 14, x0 + dw + gap, cy, tot - dw - gap, C_DIM, letters);
+            }
+        }
+        add_button(x, y, w, h, B_KEY, key);
+    }
+    gfx_set_text_scale(o);
+}
+
+// The query changed (typed, erased, opened or closed the search): recompile it, refresh the results.
+static void query_changed(void) {
+    char q[SEARCH_MAX * 4 + 1];
+    kin_utf8(q, sizeof q);
+    srch_compile(&cur_q, srch_on ? q : "");
+    lib_set_search(srch_on ? q : "");
+    vis_rebuild();
+    scroll[SCR_LIBRARY] = 0; dirty = 1;
+}
+static void search_close(void) { srch_on = 0; srch_kbd = 0; kin_clear(); query_changed(); }
+
+// File mode: the entries of this folder whose names match the query.
+static void vis_rebuild(void) {
+    nvis = 0;
+    lib_gen++;                                   // the rows of the file list depend on the query
+    if (!filtering()) return;
+    int *nv = realloc(vis, (nents ? nents : 1) * sizeof *vis);
+    if (!nv) return;
+    vis = nv;
+    for (int i = 0; i < nents; i++) {
+        char nm[512]; snprintf(nm, sizeof nm, "%s", ents[i].name);
+        if (!ents[i].is_dir) strip_ext(nm);
+        if (srch_hit(&cur_q, nm, NULL, NULL)) vis[nvis++] = i;
+    }
+}
+
+static void toggle_like(const char *path) {
+    if (!path || !path[0]) return;
+    int on = !lib_is_liked(path);
+    if (lib_set_liked(path, on) != 0) show_toast("Не удалось сохранить лайки");
+    else show_toast(on ? "Добавлено в «Лайки»" : "Убрано из «Лайков»");
+}
+
+// File mode rows: the \"Play all\" and \"Shuffle\" rows are hidden while a search filters the folder.
+static int file_top(void) { return filtering() || !nents ? 0 : 2; }
+static int file_rows(void) { return filtering() ? nvis : file_top() + nents; }
+static int row_ent(int r) { return filtering() ? vis[r] : r - file_top(); }   // the ents index of a row
+static int row_right(const entry_t *e) { return e->is_dir ? 40 : 52; }      // room kept on the right of a name
+
 // Library rows can wrap a long name onto two lines, so heights vary. They are cached and
 // recomputed when the folder, text size or orientation changes.
 static int *row_top, row_cache_n = -1, row_cache_w, row_cache_scale, row_cache_gen;
 static int lib_row_h(int lines) { int h = lines * LH(FONT_REG, NAME_PX) + 26; return h < 70 ? 70 : h; }
 static void lib_layout(int at_root) {
-    int rows = nents + (nents ? 2 : 0);
+    int rows = file_rows(), top = file_top();
     if (row_cache_n == rows && row_cache_w == gfx_w && row_cache_scale == gfx_text_scale() && row_cache_gen == lib_gen) return;
     free(row_top); row_top = malloc((rows + 1) * sizeof(int));
     int y = 0;
     for (int r = 0; r < rows; r++) {
         row_top[r] = y;
         int lines = 1;
-        if (r == 0) lines = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, has_audio_here || at_root ? "Играть всё" : "Играть всё (с подпапками)");
-        else if (r == 1) lines = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, "Перемешать всё");
-        else {
-            entry_t *e = &ents[r - 2]; char name[512]; snprintf(name, sizeof name, "%s", e->name);
+        if (r < top) {
+            if (r == 0) lines = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, has_audio_here || at_root ? "Играть всё" : "Играть всё (с подпапками)");
+            else lines = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, "Перемешать всё");
+        } else {
+            entry_t *e = &ents[row_ent(r)]; char name[512]; snprintf(name, sizeof name, "%s", e->name);
             if (!e->is_dir) strip_ext(name);
-            lines = gfx_text_lines(FONT_REG, NAME_PX, gfx_w - LIST_X - (e->is_dir ? 40 : 16), 2, name);
+            lines = gfx_text_lines(FONT_REG, NAME_PX, gfx_w - LIST_X - row_right(e), 2, name);
         }
         y += lib_row_h(lines);
     }
     row_top[rows] = y;
     row_cache_n = rows; row_cache_w = gfx_w; row_cache_scale = gfx_text_scale(); row_cache_gen = lib_gen;
 }
+
 
 static int st_playing_path(const char *p) { audio_status_t st; audio_status(&st); return st.has_queue && !strcmp(st.path, p); }
 // A simple eighth note, drawn with primitives (for "no cover").
@@ -417,12 +565,15 @@ static void draw_note_icon(int cx, int cy, int s, uint32_t c) {
 static int lib_view;
 static int lib_gsel = -1;     // group inside views 1..3 (-1 = the list of groups); the format in view 4
 
+// The list on screen: search results while a search filters, else the view's group kind.
 static int cur_kind(void) {
+    if (filtering()) return LIB_SEARCH;
     if (lib_view >= 1 && lib_view <= 3) return lib_view - 1;   // LIB_ARTISTS .. LIB_YEARS
     if (lib_view == 4) return LIB_FORMATS;
+    if (lib_view == 6) return LIB_LIKES;
     return LIB_ALL;
 }
-static int cur_group(void) { return lib_view == 5 ? 0 : lib_gsel; }
+static int cur_group(void) { return filtering() || lib_view == 5 || lib_view == 6 ? 0 : lib_gsel; }
 
 // One row of the menu or of a group list: a title, a second line and a button.
 static void draw_list_row(int ly, int bot, int y, int rh, const char *title, const char *sub, int id, int arg, uint32_t tc) {
@@ -440,12 +591,18 @@ static void draw_section(int ly, int bot, int y, int m, const char *title) {
 }
 
 // The ID3 menu: "All songs" as a button, then the formats and the categories as sections.
+// Height of a one-title, one-line-subtitle row: at least the old fixed height, more when the text is large.
+static int list_row_h(int base) {
+    int need = LH(FONT_BOLD, 22) + LH(FONT_REG, 18) + 26;
+    return need > base ? need : base;
+}
+
 static void draw_lib_menu(int ly, int bot) {
-    int m = 18, w = gfx_w - 2 * m, view = bot - ly, rh = 66;
+    int m = 18, w = gfx_w - 2 * m, view = bot - ly, rh = list_row_h(66);
     int scanning = lib_scan_running(), ready = lib_ready();
     int nfmt = lib_ngroups(LIB_FORMATS);
     int extra = scanning ? 52 : (!ready ? 90 : 0);
-    content_h[SCR_LIBRARY] = extra + 64 + 30 + nfmt * rh + 30 + 3 * rh + (ready ? rh : 0) + 8;
+    content_h[SCR_LIBRARY] = extra + 64 + 30 + nfmt * rh + 30 + 4 * rh + (ready ? rh : 0) + 8;
     finish_scroll(SCR_LIBRARY, ly, view);
     gfx_clip(0, ly, gfx_w - 8, view);
     int y = ly - scroll[SCR_LIBRARY];
@@ -481,6 +638,10 @@ static void draw_lib_menu(int ly, int bot) {
         draw_list_row(ly, bot, y, rh, kinds[k], sub, B_LIB_VIEW, k + 1, C_TEXT);
         y += rh;
     }
+    if (ready) snprintf(sub, sizeof sub, "%d треков", lib_likes_count());
+    else snprintf(sub, sizeof sub, "—");
+    draw_list_row(ly, bot, y, rh, "Лайки", sub, B_LIB_LIKES, 0, C_TEXT);
+    y += rh;
     if (y + rh >= ly && y <= bot && ready) {                  // rescan on purpose; unchanged files are not re-read
         snprintf(sub, sizeof sub, "%d файлов в базе на карте", lib_ntracks());
         draw_list_row(ly, bot, y, rh, "Обновить базу", sub, B_LIB_SCAN, 1, C_ACCENT);
@@ -491,7 +652,7 @@ static void draw_lib_menu(int ly, int bot) {
 
 // Group list of views 1..3 (artists, albums or years).
 static void draw_group_list(int ly, int bot) {
-    int kind = cur_kind(), view = bot - ly, n = lib_ngroups(kind), rh = 72;
+    int kind = cur_kind(), view = bot - ly, n = lib_ngroups(kind), rh = list_row_h(72);
     content_h[SCR_LIBRARY] = n * rh;
     finish_scroll(SCR_LIBRARY, ly, view);
     gfx_clip(0, ly, gfx_w - 8, view);
@@ -511,7 +672,15 @@ static void draw_track_list(int ly, int bot) {
     audio_status_t st; audio_status(&st);
     int kind = cur_kind(), view = bot - ly, rh = 66, play_h = 60;
     const lib_group_t *gr = lib_group(kind, cur_group());
-    if (!gr) { lib_gsel = -1; return; }
+    if (!gr || !gr->n) {
+        const char *msg = !lib_ready() ? "Сначала проиндексируйте библиотеку." :
+                          kind == LIB_LIKES ? "Пока нет лайков. Отмечайте треки значком-сердечком в списке или в плеере." :
+                          kind == LIB_SEARCH ? "Ничего не найдено." : "Здесь пока нет треков.";
+        gfx_clip(0, ly, gfx_w - 8, view);
+        gfx_text_wrap(FONT_REG, 21, 18, ly + 30, gfx_w - 36, 3, C_DIM, msg);
+        gfx_clip(0, 0, gfx_w, gfx_h);
+        return;
+    }
     content_h[SCR_LIBRARY] = play_h + gr->n * rh;
     finish_scroll(SCR_LIBRARY, ly, view);
     gfx_clip(0, ly, gfx_w - 8, view);
@@ -523,14 +692,19 @@ static void draw_track_list(int ly, int bot) {
         int y = y0 + play_h + i * rh;
         if (y + rh < ly) continue;
         if (y > bot) break;
-        const lib_track_t *t = lib_track(gr->idx[i]);
+        int ti = gr->idx[i];
+        const lib_track_t *t = lib_track(ti);
         int here = st.has_queue && !strcmp(st.path, t->path);
         if (here) gfx_grad_rect(0, y, gfx_w, rh - 1, IPOD_SEL_TOP, IPOD_SEL_MID, IPOD_SEL_BOT);
         const char *sub = kind == LIB_ARTISTS ? t->album : (t->artist[0] ? t->artist : t->album);
         gfx_text(FONT_REG, NAME_PX, LIST_X - 40, y + 10, gfx_w - LIST_X - 20, C_TEXT, t->title);
         gfx_text(FONT_REG, 18, LIST_X - 40, y + 10 + LH(FONT_REG, NAME_PX) + 2, gfx_w - LIST_X - 20, C_DIM, sub);
         gfx_rect(LIST_X - 40, y + rh - 1, gfx_w - (LIST_X - 40), 1, C_LINE);
-        add_button(0, y < ly ? ly : y, gfx_w, rh - (y < ly ? ly - y : 0), B_GTRACK, i);
+        int by = y < ly ? ly : y, bh = rh - (by - y);
+        add_button(0, by, gfx_w, bh, B_GTRACK, i);
+        int liked = lib_is_liked(t->path);
+        draw_heart(gfx_w - 30, y + rh / 2, 22, liked, here ? C_TEXT : liked ? C_ACCENT : C_DIM, here ? IPOD_SEL_MID : C_BG);
+        add_button(gfx_w - 56, by, 56, bh, B_LIKE_TRACK, ti);
     }
     gfx_clip(0, 0, gfx_w, gfx_h);
 }
@@ -545,7 +719,7 @@ static void draw_lib_index(int ly, int bot) {
         if (total > 0) gfx_rrect(m, ly + 100, (gfx_w - 2 * m) * done / total, 8, 4, C_ACCENT);
         return;
     }
-    if (lib_view >= 1 && lib_view <= 3 && lib_gsel < 0) draw_group_list(ly, bot);
+    if (lib_view >= 1 && lib_view <= 3 && lib_gsel < 0 && !filtering()) draw_group_list(ly, bot);
     else draw_track_list(ly, bot);
 }
 
@@ -564,59 +738,68 @@ static void play_group(int kind, int g, int start) {
 
 static void draw_library(void) {
     int at_root = !strcmp(cfg.browse, MUSIC_ROOT), top = content_y(), bot = content_bottom();
-    int id3 = cfg.lib_mode == 1;
+    int id3 = cfg.lib_mode == 1, searching = srch_on;
     int hh = LH(FONT_BOLD, 24) + 26; if (hh < 60) hh = 60;
-    int show_back = id3 ? lib_view != 0 : !at_root;
-    static const char *view_titles[] = { "Библиотека", "Исполнители", "Альбомы", "Годы", "", "Все песни" };
+    int show_back = searching || (id3 ? lib_view != 0 : !at_root);
+    static const char *view_titles[] = { "Библиотека", "Исполнители", "Альбомы", "Годы", "", "Все песни", "Лайки" };
     const char *title;
     if (!id3) title = at_root ? "Библиотека" : base_name(cfg.browse);
     else if (lib_view == 4) { const lib_group_t *g = lib_group(LIB_FORMATS, lib_gsel); title = g ? g->key : "Формат"; }
-    else if (lib_view >= 1 && lib_view <= 3 && lib_gsel >= 0) { const lib_group_t *g = lib_group(cur_kind(), lib_gsel); title = g ? g->key : view_titles[lib_view]; }
+    else if (lib_view >= 1 && lib_view <= 3 && lib_gsel >= 0) { const lib_group_t *g = lib_group(lib_view - 1, lib_gsel); title = g ? g->key : view_titles[lib_view]; }
     else title = view_titles[lib_view];
     int tx = 18;
-    if (show_back) { draw_chevron_left(14, top + hh / 2, 26, C_ACCENT, C_BG); add_button(0, top, 80, hh, B_BACK_DIR, 0); tx = 52; }
-    text_vc(FONT_BOLD, 24, tx, top + hh / 2, gfx_w - tx - 14, C_TEXT, title);
+    if (show_back) {
+        draw_chevron_left(14, top + hh / 2, 26, C_ACCENT, C_BG);
+        add_button(0, top, searching ? 48 : 80, hh, searching ? B_SEARCH_CLOSE : B_BACK_DIR, 0);
+        tx = 52;
+    }
+    if (searching) draw_search_field(tx, top, hh);
+    else {
+        text_vc(FONT_BOLD, 24, tx, top + hh / 2, gfx_w - tx - 64, C_TEXT, title);
+        draw_search_icon(gfx_w - 30, top + hh / 2);
+        add_button(gfx_w - 60, top, 60, hh, B_SEARCH_OPEN, 0);
+    }
     gfx_rect(0, top + hh - 1, gfx_w, 1, C_LINE);
     int ly = top + hh;
     if (id3) {
-        if (lib_view == 0) draw_lib_menu(ly, bot);
+        if (lib_view == 0 && !filtering()) draw_lib_menu(ly, bot);
         else draw_lib_index(ly, bot);
         return;
     }
 
-    int view = bot - ly;
-    int rows = nents + (nents ? 2 : 0);
+    int view = bot - ly, rows = file_rows(), top_rows = file_top(), filt = filtering();
     lib_layout(at_root);
     content_h[SCR_LIBRARY] = row_top[rows];
     finish_scroll(SCR_LIBRARY, ly, view);
     gfx_clip(0, ly, gfx_w - 8, view);
-    if (!nents) gfx_text_wrap(FONT_REG, 21, 20, ly + 30, gfx_w - 40, 3, C_DIM, "В этой папке нет музыки");
+    if (!rows) gfx_text_wrap(FONT_REG, 21, 20, ly + 30, gfx_w - 40, 3, C_DIM, filt ? "Ничего не найдено" : "В этой папке нет музыки");
     int nlh = LH(FONT_REG, NAME_PX);
     for (int r = 0; r < rows; r++) {
         int y = ly + row_top[r] - scroll[SCR_LIBRARY], rh = row_top[r + 1] - row_top[r];
         if (y + rh < ly) continue;
         if (y > bot) break;
-        int id = r == 0 ? B_PLAY_ALL : r == 1 ? B_SHUFFLE_ALL : B_ENTRY;
-        int arg = r - 2, mid = y + rh / 2;
-        if (r == 0) {
-            const char *label = has_audio_here || at_root ? "Играть всё" : "Играть всё (с подпапками)";
-            int n = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, label);
-            gfx_circle(36, mid, 20, C_ACCENT); draw_play_icon(38, mid, 16, C_BG);
-            gfx_text_wrap(FONT_BOLD, NAME_PX, LIST_X, vc(NAME_PX, mid) - (n - 1) * nlh / 2, gfx_w - LIST_X - 20, 2, C_ACCENT, label);
-        } else if (r == 1) {
-            const char *label = "Перемешать всё";
-            int n = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, label);
-            gfx_circle(36, mid, 20, C_PANEL);
-            draw_shuffle_icon(36, mid, 20, C_ACCENT);
-            gfx_text_wrap(FONT_BOLD, NAME_PX, LIST_X, vc(NAME_PX, mid) - (n - 1) * nlh / 2, gfx_w - LIST_X - 20, 2, C_ACCENT, label);
-        } else {
-            entry_t *e = &ents[arg];
-            char name[512]; snprintf(name, sizeof name, "%s", e->name);
-            int playing_this = 0;
-            if (!e->is_dir) {
-                char full[PATH_MAXLEN]; snprintf(full, sizeof full, "%s/%s", cfg.browse, e->name);
-                playing_this = st_playing_path(full);
+        int mid = y + rh / 2, by = y < ly ? ly : y, bh = rh - (by - y);
+        if (r < top_rows) {
+            if (r == 0) {
+                const char *label = has_audio_here || at_root ? "Играть всё" : "Играть всё (с подпапками)";
+                int n = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, label);
+                gfx_circle(36, mid, 20, C_ACCENT); draw_play_icon(38, mid, 16, C_BG);
+                gfx_text_wrap(FONT_BOLD, NAME_PX, LIST_X, vc(NAME_PX, mid) - (n - 1) * nlh / 2, gfx_w - LIST_X - 20, 2, C_ACCENT, label);
+                add_button(0, by, gfx_w, bh, B_PLAY_ALL, 0);
+            } else {
+                const char *label = "Перемешать всё";
+                int n = gfx_text_lines(FONT_BOLD, NAME_PX, gfx_w - LIST_X - 20, 2, label);
+                gfx_circle(36, mid, 20, C_PANEL);
+                draw_shuffle_icon(36, mid, 20, C_ACCENT);
+                gfx_text_wrap(FONT_BOLD, NAME_PX, LIST_X, vc(NAME_PX, mid) - (n - 1) * nlh / 2, gfx_w - LIST_X - 20, 2, C_ACCENT, label);
+                add_button(0, by, gfx_w, bh, B_SHUFFLE_ALL, 0);
             }
+        } else {
+            int ei = row_ent(r);
+            entry_t *e = &ents[ei];
+            char name[512]; snprintf(name, sizeof name, "%s", e->name);
+            char full[PATH_MAXLEN]; snprintf(full, sizeof full, "%s/%s", cfg.browse, e->name);
+            int playing_this = !e->is_dir && st_playing_path(full);
             if (playing_this) gfx_grad_rect(0, y, gfx_w, rh - 1, IPOD_SEL_TOP, IPOD_SEL_MID, IPOD_SEL_BOT);
             if (e->is_dir) draw_folder_icon(20, mid - 12, 32, C_DIM);
             else {
@@ -625,18 +808,23 @@ static void draw_library(void) {
                 gfx_text(FONT_REG, 28, 24, mid - 18, 0, playing_this ? C_TEXT : C_DIM, "\xe2\x99\xaa");
                 gfx_set_text_scale(o);
             }
-            int maxw = gfx_w - LIST_X - (e->is_dir ? 40 : 16);
+            int maxw = gfx_w - LIST_X - row_right(e);
             int n = gfx_text_lines(FONT_REG, NAME_PX, maxw, 2, name);
             gfx_text_wrap(FONT_REG, NAME_PX, LIST_X, vc(NAME_PX, mid) - (n - 1) * nlh / 2, maxw, 2, C_TEXT, name);
             if (e->is_dir) { int o = gfx_text_scale(); gfx_set_text_scale(100); gfx_text(FONT_BOLD, 28, gfx_w - 32, mid - 18, 0, C_DIM, "\xe2\x80\xba"); gfx_set_text_scale(o); }
+            add_button(0, by, gfx_w, bh, B_ENTRY, ei);
+            if (!e->is_dir) {
+                int liked = lib_is_liked(full);
+                draw_heart(gfx_w - 30, mid, 22, liked, playing_this ? C_TEXT : liked ? C_ACCENT : C_DIM, playing_this ? IPOD_SEL_MID : C_BG);
+                add_button(gfx_w - 56, by, 56, bh, B_LIKE_FILE, ei);
+            }
         }
         gfx_rect(LIST_X, y + rh - 1, gfx_w - LIST_X, 1, C_LINE);
-        add_button(0, y < ly ? ly : y, gfx_w, rh - (y < ly ? ly - y : 0), id, arg);
     }
     gfx_clip(0, 0, gfx_w, gfx_h);
 }
 
-#define COVER_PX 256
+#define COVER_PX 360
 static uint32_t cover_px[COVER_PX * COVER_PX];
 static int cover_ok;
 static char cover_for[PATH_MAXLEN];
@@ -727,6 +915,11 @@ static void draw_player(void) {
     draw_shuffle_icon(sx, cy, 22, cfg.shuffle ? C_ACCENT : C_DIM);
     add_button(sx - 26, cy - 44, 52, 88, B_SHUFFLE, 0);
 
+    // Like the playing track (left, mirrors the shuffle button)
+    int hx = land ? 48 : 30, liked = lib_is_liked(st.path);
+    draw_heart(hx, cy, 26, liked, liked ? C_ACCENT : C_DIM, C_BG);
+    add_button(hx - 24, cy - 44, 48, 88, B_LIKE_NOW, 0);
+
 
     int tlh19 = LH(FONT_BOLD, 19);
     int py = cy - r - 18 - tlh19 - (land ? 4 : 14);   // seek bar, with the times under it
@@ -748,7 +941,7 @@ static void draw_player(void) {
     int tx0 = m;
     if (cs >= 60) {
         int cy0 = ut + (uh - cs) / 2;
-        if (cover_ok) gfx_image(m, cy0, cs, cs, cover_px, COVER_PX, COVER_PX);
+        if (cover_ok) { gfx_image(m, cy0, cs, cs, cover_px, COVER_PX, COVER_PX); add_button(m, cy0, cs, cs, B_COVER, 0); }
         else {
             gfx_rrect(m, cy0, cs, cs, 10, C_PANEL);
             draw_note_icon(m + cs / 2, cy0 + cs / 2, cs / 3, C_DIM);
@@ -778,7 +971,9 @@ static void draw_player(void) {
     // the metadata button, under the text
     int bw = tw < 150 ? tw : 150;
     gfx_rrect(tx0, ub - btn_h, bw, btn_h, 10, C_PANEL);
-    text_center(FONT_BOLD, 16, tx0 + bw / 2, ub - btn_h / 2, bw - 8, C_ACCENT, "Мета-данные");
+    int mpx = 16;                                    // the largest size that fits the column
+    while (mpx > 11 && gfx_text_w(FONT_BOLD, mpx, "Мета-данные") > bw - 8) mpx--;
+    text_center(FONT_BOLD, mpx, tx0 + bw / 2, ub - btn_h / 2, bw - 8, C_ACCENT, "Мета-данные");
     add_button(tx0, ub - btn_h, bw, btn_h, B_META, 0);
 }
 
@@ -1156,6 +1351,18 @@ static void draw_usb_dac(void) {
     gfx_rrect(m, by, w, bh, 14, C_PANEL); text_center(FONT_BOLD, 24, gfx_w / 2, by + bh / 2, w - 16, C_TEXT, "Выйти");
     add_button(m, by, w, bh, B_USB_DAC_DONE, 0);
 }
+// The cover at full size: the largest square the screen below the status bar holds. A tap returns.
+static int cover_zoomed(void) {
+    audio_status_t st; audio_status(&st);
+    return cover_full && cover_ok && st.has_queue && !meta_on && screen == SCR_PLAYER;
+}
+static void draw_cover_full(void) {
+    int top = content_y(), area = gfx_h - top, sz = gfx_w < area ? gfx_w : area;
+    gfx_rect(0, top, gfx_w, area, C_BG);
+    gfx_image((gfx_w - sz) / 2, top + (area - sz) / 2, sz, sz, cover_px, COVER_PX, COVER_PX);
+    add_button(0, top, gfx_w, area, B_COVER, 0);
+}
+
 static void render(void) {
     nbuttons = 0;
     gfx_clip(0, 0, gfx_w, gfx_h);
@@ -1163,11 +1370,15 @@ static void render(void) {
     if (usb_mode == 1) draw_usb_prompt();
     else if (usb_mode == 2) draw_usb_storage();
     else if (usb_mode == 3) draw_usb_dac();
+    else if (cover_zoomed()) draw_cover_full();
     else {
-        if (screen == SCR_LIBRARY) draw_library();
+        if (screen == SCR_LIBRARY) {
+            draw_library();
+            if (kp_visible()) draw_keypad();
+        }
         else if (screen == SCR_PLAYER) draw_player();
         else draw_settings();
-        draw_tray();
+        if (!kp_visible()) draw_tray();
     }
     draw_status_bar();
     if (toast_until_ms > now_ms()) {
@@ -1198,7 +1409,12 @@ static void change_volume(int d) {
     *pv = v; if (out_bt) audio_set_soft_volume(v); else hw_set_volume(v);
     char s[32]; snprintf(s, sizeof s, v ? "Громкость %d" : "Без звука", v); if (screen_on) show_toast(s);
 }
-static void enter_dir(const char *dir) { snprintf(cfg.browse, sizeof cfg.browse, "%s", dir); lib_load(cfg.browse); scroll[SCR_LIBRARY] = 0; dirty = 1; }
+static void enter_dir(const char *dir) {
+    snprintf(cfg.browse, sizeof cfg.browse, "%s", dir);
+    lib_load(cfg.browse);
+    if (srch_on) search_close();                 // a search applies to one folder
+    scroll[SCR_LIBRARY] = 0; dirty = 1;
+}
 
 static void power_off(void) {
     set_screen_on(1);
@@ -1242,6 +1458,7 @@ static void usb_dac_start(void) {
 }
 static void usb_dac_stop(void) {
     audio_set_usb_dac(0);
+    diag_dac_tick(0, 0);                     // the next session starts its own baseline
     usb_dac_exit();
     usb_mode = 0; usb_prompt_done = 1; dirty = 1;
     last_input_ms = now_ms();
@@ -1397,7 +1614,7 @@ static void settings_change(int id, int d) {
         update_accel_power(); break;
     case S_ORIENT: cfg.orientation = (cfg.orientation + 1) & 3; apply_rotation(cfg.orientation); break;
     case S_LIBMODE:
-        cfg.lib_mode = !cfg.lib_mode; lib_view = 0; lib_gsel = -1; scroll[SCR_LIBRARY] = 0;
+        cfg.lib_mode = !cfg.lib_mode; lib_view = 0; lib_gsel = -1; scroll[SCR_LIBRARY] = 0; if (srch_on) search_close();
         if (cfg.lib_mode && !usb_mode) lib_scan_start(MUSIC_ROOT, 0);   // index in the background
         break;
     case S_EQ: settings_page = 2; eq_tab = 0; eq_pan = 0; scroll[SCR_SETTINGS] = 0; break;
@@ -1420,6 +1637,7 @@ static void on_button(button_t *b, int tx) {
         break; }
     case B_TAB:
         if (b->arg == SCR_SETTINGS && screen == SCR_SETTINGS && settings_page) { settings_page = 0; scroll[SCR_SETTINGS] = 0; }
+        if (b->arg != SCR_PLAYER) cover_full = 0;
         screen = b->arg; dirty = 1; break;
     case B_LIB_VIEW:
         if (usb_mode) { show_toast("Сначала выйдите из USB-режима"); break; }
@@ -1479,6 +1697,22 @@ static void on_button(button_t *b, int tx) {
     case B_USB_DAC: usb_dac_start(); break;
     case B_USB_DAC_DONE: usb_dac_stop(); break;
     case B_BT_BACK: case B_BT_POWER: case B_BT_DEV: case B_BT_FORGET: case B_BT_SCAN: case B_BT_FOUND: bt_button(b); break;
+    case B_SEARCH_OPEN: srch_on = 1; srch_kbd = 1; kin_clear(); query_changed(); break;
+    case B_SEARCH_CLOSE: search_close(); break;
+    case B_SEARCH_FIELD: srch_kbd = !srch_kbd; dirty = 1; break;
+    case B_KEY:
+        if (b->arg == KEY_BACK) kin_erase();
+        else if (b->arg == KEY_LANG) { kin_toggle_lang(); dirty = 1; break; }
+        else kin_press(b->arg, now_ms());
+        query_changed(); break;
+    case B_LIB_LIKES: lib_view = 6; lib_gsel = -1; scroll[SCR_LIBRARY] = 0; dirty = 1; break;
+    case B_COVER: cover_full = !cover_full; dirty = 1; break;
+    case B_LIKE_NOW: audio_status(&st); if (st.has_queue) toggle_like(st.path); dirty = 1; break;
+    case B_LIKE_TRACK: { const lib_track_t *t = lib_track(b->arg); if (t) toggle_like(t->path); dirty = 1; break; }
+    case B_LIKE_FILE: {
+        if (b->arg < 0 || b->arg >= nents) break;
+        char p[PATH_MAXLEN]; snprintf(p, sizeof p, "%s/%s", cfg.browse, ents[b->arg].name);
+        toggle_like(p); dirty = 1; break; }
     case B_SHUFFLE:
         cfg.shuffle = !cfg.shuffle;
         audio_set_shuffle(cfg.shuffle);
@@ -1636,7 +1870,14 @@ int main(int argc, char **argv) {
             if (hs != headset) { headset = hs; dirty = 1; if (!hs) { audio_pause(); show_toast("Наушники отключены"); } update_output(); }
             if (forget_armed >= 0 && t > forget_until) { forget_armed = -1; dirty = 1; }
             if (usb_mode == 2) { if (usb_storage_done()) usb_leave(); }
-            else if (usb_mode == 3) { if (!usb_power()) usb_dac_stop(); else dirty = 1; }
+            else if (usb_mode == 3) {
+                // Redraw only when the sample rate changes: a full redraw every tick kept the CPU busy for nothing.
+                static unsigned last_dac_rate;
+                unsigned r = audio_usb_dac_rate();
+                if (!usb_power()) usb_dac_stop();
+                else if (r != last_dac_rate) { last_dac_rate = r; dirty = 1; }
+                diag_dac_tick(t, 1);             // CPU load into the log on the card, every 10 s
+            }
             else if (!usb_power()) { usb_prompt_done = 0; if (usb_mode == 1) { usb_mode = 0; dirty = 1; } }
             else if (!usb_mode && !usb_prompt_done && usb_host_connected()) { usb_mode = 1; set_screen_on(1); last_input_ms = t; dirty = 1; }
             static int bat_tick; if (++bat_tick >= 60) { bat_tick = 0; battery = hw_battery(); charging = hw_charging(); dirty = 1; }

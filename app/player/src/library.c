@@ -1,23 +1,39 @@
 // Music library index. Tags come from FFmpeg (container metadata only, nothing is decoded).
-// The index is cached in LIB_CACHE; a file whose size and modification time did not change
-// keeps its cached tags, so a rescan only reads new or changed files.
-// Scanning is incremental: lib_scan_step() handles a few files per call from the main loop.
+//
+// Two files on the card (folder ap80dev):
+//   library.idx  the index. First line "#AP80LIB<TAB>2", then one record per track:
+//                mtime, size, path, title, artist, album, year, tab-separated. Tabs, newlines,
+//                carriage returns and backslashes inside a field are escaped as \t \n \r \\.
+//                A file without the version line is the first format and is read as it is.
+//   likes.txt    the liked tracks. First line "#AP80LIKES<TAB>1", then one escaped path per line.
+// Both are written to a temporary name, flushed to the card and renamed over the old file,
+// so an interrupted write leaves the previous version in place.
+//
+// A file whose size and modification time did not change keeps its cached tags, so a rescan only
+// reads new or changed files. Scanning is incremental: lib_scan_step() handles a few files per call.
 #include "library.h"
+#include "search.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <libavformat/avformat.h>
 #include <libavutil/dict.h>
 
-#define LIB_CACHE   "/mnt/sd_0/ap80dev/library.idx"
+#define LIB_CACHE    "/mnt/sd_0/ap80dev/library.idx"
+#define LIKES_FILE   "/mnt/sd_0/ap80dev/likes.txt"
+#define IDX_HEADER   "#AP80LIB\t2"
+#define LIKES_HEADER "#AP80LIKES\t1"
 #define MAX_TRACKS  6000
 #define PH_ARTIST   "Неизвестный исполнитель"
 #define PH_ALBUM    "Без альбома"
 #define PH_YEAR     "Без года"
 #define PH_ALL      "Все песни"
+#define PH_LIKES    "Лайки"
+#define PH_SEARCH   "Поиск"
 
 static const char *fmt_names[] = { "FLAC", "MP3", "M4A", "WAV", "Прочее" };
 #define FMT_COUNT 5
@@ -37,6 +53,12 @@ static struct {
     lib_track_t *out;                // tracks processed so far
     int nout;
 } scan;
+
+static char **likes;                 // liked paths, sorted
+static int nlikes, likes_cap, likes_read;
+static srch_t query;                 // the compiled search query (nw = 0: none)
+
+static void build_derived(void);
 
 static void clean(char *s) { for (char *p = s; *p; p++) if (*p == '\t' || *p == '\n' || *p == '\r') *p = ' '; }
 static void put(char *dst, size_t n, const char *src) { snprintf(dst, n, "%s", src ? src : ""); }
@@ -93,27 +115,107 @@ static void read_tags(const char *path, lib_track_t *t) {
 static int cmp_track_path(const void *a, const void *b) {
     return strcmp(((const lib_track_t *)a)->path, ((const lib_track_t *)b)->path);
 }
+static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+// ---- file format helpers ----
+
+static void chomp(char *s) {
+    size_t n = strlen(s);
+    while (n && (s[n - 1] == '\n' || s[n - 1] == '\r')) s[--n] = 0;
+}
+
+// Copies src to dst, undoing the escapes. dst must hold strlen(src) + 1 bytes.
+static void unesc_into(char *dst, const char *src) {
+    char *o = dst;
+    for (const char *p = src; *p; p++) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            *o++ = *p == 't' ? '\t' : *p == 'n' ? '\n' : *p == 'r' ? '\r' : *p;
+        } else {
+            *o++ = *p;
+        }
+    }
+    *o = 0;
+}
+
+// A display field: unescaped for version 2, copied as it is for version 1, never with control characters.
+static void text_field(char *dst, size_t n, const char *src, int v) {
+    if (v == 2) {
+        char *t = malloc(strlen(src) + 1);
+        if (t) { unesc_into(t, src); put(dst, n, t); free(t); }
+        else put(dst, n, "");
+    } else {
+        put(dst, n, src);
+    }
+    clean(dst);
+}
+
+// Splits a record into its seven fields and fills t. Returns 0 if the record is malformed.
+static int parse_record(char *line, int v, lib_track_t *t) {
+    char *f[7];
+    int k = 1;
+    f[0] = line;
+    for (char *p = line; *p && k < 7; p++) if (*p == '\t') { *p = 0; f[k++] = p + 1; }
+    if (k != 7) return 0;
+    char *path = malloc(strlen(f[2]) + 1);
+    if (!path) return 0;
+    if (v == 2) unesc_into(path, f[2]); else strcpy(path, f[2]);
+    memset(t, 0, sizeof *t);
+    t->path = path;
+    t->mtime = atol(f[0]);
+    t->size = atol(f[1]);
+    text_field(t->title, sizeof t->title, f[3], v);
+    text_field(t->artist, sizeof t->artist, f[4], v);
+    text_field(t->album, sizeof t->album, f[5], v);
+    text_field(t->year, sizeof t->year, f[6], v);
+    return 1;
+}
+
+static void put_escaped(FILE *f, const char *s) {
+    for (; *s; s++) {
+        switch (*s) {
+        case '\\': fputs("\\\\", f); break;
+        case '\t': fputs("\\t", f); break;
+        case '\n': fputs("\\n", f); break;
+        case '\r': fputs("\\r", f); break;
+        default: fputc(*s, f);
+        }
+    }
+}
+
+// Flushes and closes f, then renames tmp over dst. On failure the temporary file is removed.
+static int commit_file(FILE *f, const char *tmp, const char *dst) {
+    int ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (fclose(f) != 0) ok = 0;
+    if (!ok || rename(tmp, dst) != 0) { unlink(tmp); return -1; }
+    return 0;
+}
+
 static void load_cache(void) {
-    FILE *f = fopen(LIB_CACHE, "r");
     scan.old = NULL; scan.nold = 0;
+    FILE *f = fopen(LIB_CACHE, "r");
     if (!f) return;
     scan.old = calloc(MAX_TRACKS, sizeof *scan.old);
-    char line[1200];
-    while (scan.old && scan.nold < MAX_TRACKS && fgets(line, sizeof line, f)) {
-        line[strcspn(line, "\r\n")] = 0;
-        char *f0[7], *p = line; int k = 0;
-        for (; k < 7; k++) { f0[k] = p; char *tab = strchr(p, '\t'); if (!tab) break; *tab = 0; p = tab + 1; }
-        if (k != 6) continue;
-        lib_track_t *t = &scan.old[scan.nold];
-        t->mtime = atol(f0[0]); t->size = atol(f0[1]);
-        t->path = strdup(f0[2]);
-        put(t->title, sizeof t->title, f0[3]); put(t->artist, sizeof t->artist, f0[4]);
-        put(t->album, sizeof t->album, f0[5]); put(t->year, sizeof t->year, f0[6]);
-        scan.nold++;
+    char *line = NULL; size_t cap = 0;
+    int v = 1, first = 1;
+    while (scan.old && scan.nold < MAX_TRACKS && getline(&line, &cap, f) >= 0) {
+        chomp(line);
+        if (first) {
+            first = 0;
+            if (line[0] == '#') {
+                if (strcmp(line, IDX_HEADER)) break;     // a version this build does not know: rebuild
+                v = 2;
+                continue;
+            }
+        }
+        if (parse_record(line, v, &scan.old[scan.nold])) scan.nold++;
     }
+    free(line);
     fclose(f);
+    if (scan.old && !scan.nold) { free(scan.old); scan.old = NULL; }
     if (scan.nold) qsort(scan.old, scan.nold, sizeof *scan.old, cmp_track_path);
 }
+
 static lib_track_t *find_old(const char *path) {
     int lo = 0, hi = scan.nold - 1;
     while (lo <= hi) {
@@ -123,18 +225,26 @@ static lib_track_t *find_old(const char *path) {
     }
     return NULL;
 }
+
 static void write_cache(void) {
     char tmp[sizeof LIB_CACHE + 8];
     snprintf(tmp, sizeof tmp, "%s.tmp", LIB_CACHE);
     FILE *f = fopen(tmp, "w");
     if (!f) return;
+    fprintf(f, "%s\n", IDX_HEADER);
     for (int i = 0; i < ntracks; i++) {
-        lib_track_t *t = &tracks[i];
-        fprintf(f, "%ld\t%ld\t%s\t%s\t%s\t%s\t%s\n", t->mtime, t->size, t->path, t->title, t->artist, t->album, t->year);
+        const lib_track_t *t = &tracks[i];
+        fprintf(f, "%ld\t%ld\t", t->mtime, t->size);
+        put_escaped(f, t->path);   fputc('\t', f);
+        put_escaped(f, t->title);  fputc('\t', f);
+        put_escaped(f, t->artist); fputc('\t', f);
+        put_escaped(f, t->album);  fputc('\t', f);
+        put_escaped(f, t->year);   fputc('\n', f);
     }
-    fclose(f);
-    rename(tmp, LIB_CACHE);
+    commit_file(f, tmp, LIB_CACHE);
 }
+
+// ---- scanning ----
 
 static void collect(const char *dir, int depth) {
     if (depth > 8 || scan.np >= MAX_TRACKS) return;
@@ -242,6 +352,153 @@ static void build_all(void) {
     ngroups[LIB_ALL] = 1;
 }
 
+// ---- likes ----
+
+static void likes_load(void) {
+    if (likes_read) return;
+    likes_read = 1;
+    FILE *f = fopen(LIKES_FILE, "r");
+    if (!f) return;
+    char *line = NULL; size_t cap = 0;
+    int first = 1, ok = 1;
+    while (getline(&line, &cap, f) >= 0) {
+        chomp(line);
+        if (first) {
+            first = 0;
+            if (strcmp(line, LIKES_HEADER)) { ok = 0; break; }
+            continue;
+        }
+        if (!line[0]) continue;
+        if (nlikes == likes_cap) {
+            int nc = likes_cap ? likes_cap * 2 : 64;
+            char **nl = realloc(likes, nc * sizeof *likes);
+            if (!nl) break;
+            likes = nl; likes_cap = nc;
+        }
+        char *p = malloc(strlen(line) + 1);
+        if (!p) break;
+        unesc_into(p, line);
+        likes[nlikes++] = p;
+    }
+    free(line);
+    fclose(f);
+    if (!ok) {                                   // not our file: keep it aside instead of overwriting it
+        char bad[sizeof LIKES_FILE + 8];
+        snprintf(bad, sizeof bad, "%s.bad", LIKES_FILE);
+        rename(LIKES_FILE, bad);
+    }
+    if (nlikes) qsort(likes, nlikes, sizeof *likes, cmp_str);
+    int w = 0;                                   // drop duplicates
+    for (int i = 0; i < nlikes; i++) {
+        if (w && !strcmp(likes[w - 1], likes[i])) { free(likes[i]); continue; }
+        likes[w++] = likes[i];
+    }
+    nlikes = w;
+}
+
+static int likes_pos(const char *path) {
+    int lo = 0, hi = nlikes - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2, c = strcmp(likes[mid], path);
+        if (!c) return mid;
+        if (c < 0) lo = mid + 1; else hi = mid - 1;
+    }
+    return -lo - 1;                              // not found: -(insertion point) - 1
+}
+
+static int likes_save(void) {
+    char tmp[sizeof LIKES_FILE + 8];
+    snprintf(tmp, sizeof tmp, "%s.tmp", LIKES_FILE);
+    FILE *f = fopen(tmp, "w");
+    if (!f) return -1;
+    fprintf(f, "%s\n", LIKES_HEADER);
+    for (int i = 0; i < nlikes; i++) { put_escaped(f, likes[i]); fputc('\n', f); }
+    return commit_file(f, tmp, LIKES_FILE);
+}
+
+int lib_is_liked(const char *path) {
+    likes_load();
+    return path && likes_pos(path) >= 0;
+}
+
+int lib_set_liked(const char *path, int on) {
+    likes_load();
+    if (!path || !path[0]) return -1;
+    on = !!on;
+    int p = likes_pos(path);
+    if (on == (p >= 0)) return 0;                // nothing to change
+    if (on) {
+        if (nlikes == likes_cap) {
+            int nc = likes_cap ? likes_cap * 2 : 64;
+            char **nl = realloc(likes, nc * sizeof *likes);
+            if (!nl) return -1;
+            likes = nl; likes_cap = nc;
+        }
+        char *s = malloc(strlen(path) + 1);
+        if (!s) return -1;
+        strcpy(s, path);
+        p = -p - 1;
+        memmove(&likes[p + 1], &likes[p], (nlikes - p) * sizeof *likes);
+        likes[p] = s;
+        nlikes++;
+    } else {
+        free(likes[p]);
+        memmove(&likes[p], &likes[p + 1], (nlikes - p - 1) * sizeof *likes);
+        nlikes--;
+    }
+    int rc = likes_save();
+    build_derived();
+    return rc;
+}
+
+// ---- derived groups: likes and search results ----
+
+static void free_kind(int kind) {
+    for (int i = 0; i < ngroups[kind]; i++) free(groups[kind][i].idx);
+    free(groups[kind]); groups[kind] = NULL; ngroups[kind] = 0;
+}
+
+static void make_group(int kind, const char *key, const int *idx, int n) {
+    lib_group_t *g = malloc(sizeof *g);
+    if (!g) return;
+    groups[kind] = g; ngroups[kind] = 1;
+    put(g->key, sizeof g->key, key);
+    g->sub[0] = 0;
+    g->n = n;
+    g->idx = malloc((n ? n : 1) * sizeof(int));
+    if (g->idx && n) memcpy(g->idx, idx, n * sizeof(int));
+    if (!g->idx) g->n = 0;
+}
+
+static void build_derived(void) {
+    free_kind(LIB_LIKES); free_kind(LIB_SEARCH);
+    int *ord = malloc((ntracks + 1) * sizeof *ord);
+    if (!ord) return;
+    int n = 0;
+    for (int i = 0; i < ntracks; i++) if (lib_is_liked(tracks[i].path)) ord[n++] = i;
+    qsort(ord, n, sizeof *ord, cmp_all);
+    make_group(LIB_LIKES, PH_LIKES, ord, n);
+    n = 0;
+    if (query.nw)
+        for (int i = 0; i < ntracks; i++)
+            if (srch_hit(&query, tracks[i].title, tracks[i].artist, tracks[i].album)) ord[n++] = i;
+    qsort(ord, n, sizeof *ord, cmp_all);
+    make_group(LIB_SEARCH, PH_SEARCH, ord, n);
+    free(ord);
+}
+
+void lib_set_search(const char *q) {
+    srch_compile(&query, q ? q : "");
+    build_derived();
+}
+
+int lib_likes_count(void) {
+    const lib_group_t *g = lib_group(LIB_LIKES, 0);
+    return g ? g->n : 0;
+}
+
+// ---- index lifecycle ----
+
 static void finish(void) {
     qsort(scan.out, scan.nout, sizeof *scan.out, cmp_track_path);
     free_groups();
@@ -253,6 +510,7 @@ static void finish(void) {
     build_groups(LIB_YEARS);
     build_formats();
     build_all();
+    build_derived();
     write_cache();
     for (int i = 0; i < scan.nold; i++) free(scan.old[i].path);
     free(scan.old); scan.old = NULL; scan.nold = 0;
@@ -272,8 +530,10 @@ int lib_scan_start(const char *root, int force) {
     if (!scan.np) finish();
     return 0;
 }
+
 int lib_load_cache(void) {
     if (ready) return 0;
+    likes_load();
     load_cache();                                  // the saved tracks, sorted by path
     if (!scan.nold) return -1;
     free_groups();
@@ -284,6 +544,7 @@ int lib_load_cache(void) {
     build_groups(LIB_YEARS);
     build_formats();
     build_all();
+    build_derived();
     ready = 1;
     return 0;
 }
