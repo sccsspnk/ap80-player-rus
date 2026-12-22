@@ -5,8 +5,9 @@
 
 typedef struct {
     char *path;
-    char title[96], artist[96], album[96], year[8];
+    char title[96], artist[96], album[96], year[8], genre[64];
     long mtime, size;
+    int tagged;         // the tags were read (format 3); older cache entries are read again
 } lib_track_t;
 
 typedef struct {
@@ -18,7 +19,7 @@ typedef struct {
 
 // LIB_LIKES and LIB_SEARCH are single groups, rebuilt whenever the likes or the query change.
 enum { LIB_ARTISTS = 0, LIB_ALBUMS = 1, LIB_YEARS = 2, LIB_FORMATS = 3, LIB_ALL = 4,
-       LIB_LIKES = 5, LIB_SEARCH = 6, LIB_KINDS = 7 };
+       LIB_LIKES = 5, LIB_SEARCH = 6, LIB_GENRES = 7, LIB_KINDS = 8 };
 
 // Starts indexing the card. Returns 0 if a scan was started, 1 if the index is already loaded
 // (unless force is set: then the card is rescanned, and files whose size and time did not change are not read again).

@@ -31,3 +31,8 @@ void audio_set_usb_dac(int on);
 unsigned audio_usb_dac_rate(void);
 void audio_set_shuffle(int on);
 int audio_get_shuffle(void);
+int audio_queue_copy(char ***out, int original);   // copies of the play order (or the started order); free with pl_free
+int audio_queue_find(const char *path);            // play position of a path, -1 if absent
+int audio_queue_insert(char *path, int after);     // takes ownership of path; playback unchanged
+int audio_queue_remove(int i);                     // play position i; playback continues
+void audio_play_index(int i);                      // play from play position i, keep the order

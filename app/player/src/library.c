@@ -25,7 +25,7 @@
 
 #define LIB_CACHE    "/mnt/sd_0/ap80dev/library.idx"
 #define LIKES_FILE   "/mnt/sd_0/ap80dev/likes.txt"
-#define IDX_HEADER   "#AP80LIB\t2"
+#define IDX_HEADER   "#AP80LIB\t3"
 #define LIKES_HEADER "#AP80LIKES\t1"
 #define MAX_TRACKS  6000
 #define PH_ARTIST   "Неизвестный исполнитель"
@@ -34,6 +34,7 @@
 #define PH_ALL      "Все песни"
 #define PH_LIKES    "Лайки"
 #define PH_SEARCH   "Поиск"
+#define PH_GENRE    "Без жанра"
 
 static const char *fmt_names[] = { "FLAC", "MP3", "M4A", "WAV", "Прочее" };
 #define FMT_COUNT 5
@@ -98,6 +99,7 @@ static void read_tags(const char *path, lib_track_t *t) {
         dict_get(fc->metadata, "artist", t->artist, sizeof t->artist);
         dict_get(fc->metadata, "album_artist", t->artist, sizeof t->artist);
         dict_get(fc->metadata, "album", t->album, sizeof t->album);
+        dict_get(fc->metadata, "genre", t->genre, sizeof t->genre);
         dict_get(fc->metadata, "date", date, sizeof date);
         dict_get(fc->metadata, "year", date, sizeof date);
         dict_get(fc->metadata, "TYER", date, sizeof date);
@@ -109,7 +111,8 @@ static void read_tags(const char *path, lib_track_t *t) {
         put(t->title, sizeof t->title, b);
         char *dot = strrchr(t->title, '.'); if (dot && dot != t->title) *dot = 0;
     }
-    clean(t->title); clean(t->artist); clean(t->album);
+    clean(t->title); clean(t->artist); clean(t->album); clean(t->genre);
+    t->tagged = 1;
 }
 
 static int cmp_track_path(const void *a, const void *b) {
@@ -150,16 +153,17 @@ static void text_field(char *dst, size_t n, const char *src, int v) {
     clean(dst);
 }
 
-// Splits a record into its seven fields and fills t. Returns 0 if the record is malformed.
+// Splits a record and fills t. Format 3 has eight fields (the genre last), older formats seven.
+// Returns 0 if the record is malformed.
 static int parse_record(char *line, int v, lib_track_t *t) {
-    char *f[7];
-    int k = 1;
+    char *f[8];
+    int k = 1, want = v >= 3 ? 8 : 7;
     f[0] = line;
-    for (char *p = line; *p && k < 7; p++) if (*p == '\t') { *p = 0; f[k++] = p + 1; }
-    if (k != 7) return 0;
+    for (char *p = line; *p && k < want; p++) if (*p == '\t') { *p = 0; f[k++] = p + 1; }
+    if (k != want) return 0;
     char *path = malloc(strlen(f[2]) + 1);
     if (!path) return 0;
-    if (v == 2) unesc_into(path, f[2]); else strcpy(path, f[2]);
+    if (v >= 2) unesc_into(path, f[2]); else strcpy(path, f[2]);
     memset(t, 0, sizeof *t);
     t->path = path;
     t->mtime = atol(f[0]);
@@ -168,6 +172,7 @@ static int parse_record(char *line, int v, lib_track_t *t) {
     text_field(t->artist, sizeof t->artist, f[4], v);
     text_field(t->album, sizeof t->album, f[5], v);
     text_field(t->year, sizeof t->year, f[6], v);
+    if (v >= 3) { text_field(t->genre, sizeof t->genre, f[7], v); t->tagged = 1; }
     return 1;
 }
 
@@ -203,8 +208,9 @@ static void load_cache(void) {
         if (first) {
             first = 0;
             if (line[0] == '#') {
-                if (strcmp(line, IDX_HEADER)) break;     // a version this build does not know: rebuild
-                v = 2;
+                if (!strcmp(line, IDX_HEADER)) v = 3;
+                else if (!strcmp(line, "#AP80LIB\t2")) v = 2;
+                else break;                              // a version this build does not know: rebuild
                 continue;
             }
         }
@@ -239,7 +245,8 @@ static void write_cache(void) {
         put_escaped(f, t->title);  fputc('\t', f);
         put_escaped(f, t->artist); fputc('\t', f);
         put_escaped(f, t->album);  fputc('\t', f);
-        put_escaped(f, t->year);   fputc('\n', f);
+        put_escaped(f, t->year);   fputc('\t', f);
+        put_escaped(f, t->genre);  fputc('\n', f);
     }
     commit_file(f, tmp, LIB_CACHE);
 }
@@ -264,6 +271,7 @@ static void collect(const char *dir, int depth) {
 static const char *key1_of(const lib_track_t *t, int kind) {
     if (kind == LIB_ARTISTS) return t->artist[0] ? t->artist : PH_ARTIST;
     if (kind == LIB_ALBUMS) return t->album[0] ? t->album : PH_ALBUM;
+    if (kind == LIB_GENRES) return t->genre[0] ? t->genre : PH_GENRE;
     return t->year[0] ? t->year : PH_YEAR;
 }
 static const char *key2_of(const lib_track_t *t, int kind) {
@@ -276,8 +284,8 @@ static int cmp_idx(const void *a, const void *b) {
     int i = *(const int *)a, j = *(const int *)b;
     const lib_track_t *x = &tracks[i], *y = &tracks[j];
     const char *k1 = key1_of(x, g_kind), *k2 = key1_of(y, g_kind);
-    int ph1 = !strcmp(k1, PH_ARTIST) || !strcmp(k1, PH_ALBUM) || !strcmp(k1, PH_YEAR);
-    int ph2 = !strcmp(k2, PH_ARTIST) || !strcmp(k2, PH_ALBUM) || !strcmp(k2, PH_YEAR);
+    int ph1 = !strcmp(k1, PH_ARTIST) || !strcmp(k1, PH_ALBUM) || !strcmp(k1, PH_YEAR) || !strcmp(k1, PH_GENRE);
+    int ph2 = !strcmp(k2, PH_ARTIST) || !strcmp(k2, PH_ALBUM) || !strcmp(k2, PH_YEAR) || !strcmp(k2, PH_GENRE);
     if (ph1 != ph2) return ph1 - ph2;                    // placeholders last
     int c;
     if (g_kind == LIB_YEARS) c = strcmp(k2, k1);         // newest year first
@@ -508,6 +516,7 @@ static void finish(void) {
     build_groups(LIB_ARTISTS);
     build_groups(LIB_ALBUMS);
     build_groups(LIB_YEARS);
+    build_groups(LIB_GENRES);
     build_formats();
     build_all();
     build_derived();
@@ -542,6 +551,7 @@ int lib_load_cache(void) {
     build_groups(LIB_ARTISTS);
     build_groups(LIB_ALBUMS);
     build_groups(LIB_YEARS);
+    build_groups(LIB_GENRES);
     build_formats();
     build_all();
     build_derived();
@@ -561,9 +571,10 @@ void lib_scan_step(int budget) {
         if (!stat(path, &s)) {
             t.mtime = s.st_mtime; t.size = s.st_size;
             lib_track_t *old = find_old(path);
-            if (old && old->mtime == t.mtime && old->size == t.size) {
+            if (old && old->tagged && old->mtime == t.mtime && old->size == t.size) {
                 put(t.title, sizeof t.title, old->title); put(t.artist, sizeof t.artist, old->artist);
                 put(t.album, sizeof t.album, old->album); put(t.year, sizeof t.year, old->year);
+                put(t.genre, sizeof t.genre, old->genre); t.tagged = 1;
             } else read_tags(path, &t);
         }
         scan.out[scan.nout++] = t;

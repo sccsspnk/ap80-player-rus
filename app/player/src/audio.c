@@ -526,6 +526,88 @@ int audio_get_shuffle(void) {
     return s;
 }
 
+// The queue as copies: the play order (what plays next, shuffle included) or the order it was started in.
+// Free with pl_free. Returns the count.
+int audio_queue_copy(char ***out, int original) {
+    pthread_mutex_lock(&lk);
+    int n = qn;
+    char **src = original ? q_orig : q, **v = NULL;
+    if (n > 0 && src) v = malloc(n * sizeof *v);
+    if (!v) n = 0;
+    for (int i = 0; i < n; i++) v[i] = strdup(src[i]);
+    *out = v;
+    pthread_mutex_unlock(&lk);
+    return n;
+}
+
+// Position of the first track with this path in the play order, -1 if absent.
+int audio_queue_find(const char *path) {
+    int r = -1;
+    pthread_mutex_lock(&lk);
+    if (path) for (int i = 0; i < qn; i++) if (!strcmp(q[i], path)) { r = i; break; }
+    pthread_mutex_unlock(&lk);
+    return r;
+}
+
+// Adds a track (the queue takes ownership of `path`) right after the current one or at the end, in both orders.
+// Playback is not touched. Returns 0, or -1 when no queue is loaded.
+int audio_queue_insert(char *path, int after) {
+    pthread_mutex_lock(&lk);
+    if (!path || !qn || !q || !q_orig || qi < 0 || qi >= qn) { pthread_mutex_unlock(&lk); free(path); return -1; }
+    char *cur = q[qi];
+    char **nq = realloc(q, (qn + 1) * sizeof *nq);
+    if (nq) q = nq;
+    char **no = realloc(q_orig, (qn + 1) * sizeof *no);
+    if (no) q_orig = no;
+    if (!nq || !no) { pthread_mutex_unlock(&lk); free(path); return -1; }
+    int at = after ? qi + 1 : qn;                              // play order: after the current track
+    memmove(&q[at + 1], &q[at], (qn - at) * sizeof *q);
+    q[at] = path;
+    int oat = qn;                                              // original order: after the current track's own place
+    if (after) for (int k = 0; k < qn; k++) if (q_orig[k] == cur) { oat = k + 1; break; }
+    memmove(&q_orig[oat + 1], &q_orig[oat], (qn - oat) * sizeof *q_orig);
+    q_orig[oat] = path;
+    qn++;                                                      // qi is unchanged: the new track is after it
+    pthread_mutex_unlock(&lk);
+    return 0;
+}
+
+// Takes the track at play position i out of the queue. Playback goes on; when the playing track is the one removed,
+// the track that follows it takes its place and starts from the beginning. Returns 0, or -1 if i is out of range.
+int audio_queue_remove(int i) {
+    pthread_mutex_lock(&lk);
+    if (!q || !q_orig || i < 0 || i >= qn) { pthread_mutex_unlock(&lk); return -1; }
+    char *p = q[i];
+    memmove(&q[i], &q[i + 1], (qn - i - 1) * sizeof *q);
+    for (int k = 0; k < qn; k++) if (q_orig[k] == p) { memmove(&q_orig[k], &q_orig[k + 1], (qn - k - 1) * sizeof *q_orig); break; }
+    qn--;
+    if (qn == 0) {                                             // the last track is gone: playback stops, files close
+        free(p);
+        pthread_mutex_unlock(&lk);
+        audio_set_queue(NULL, 0, 0, 0, 0);
+        return 0;
+    }
+    int was_cur = (i == qi);
+    free(p);
+    if (i < qi) qi--;
+    else if (was_cur) {
+        if (qi >= qn) qi = qn - 1;
+        int keep_playing = load_pending ? autoplay_after_load : playing;
+        load_pos = 0; load_pending = 1; autoplay_after_load = keep_playing; want_seek = -1;
+    }
+    pthread_cond_signal(&cv);
+    pthread_mutex_unlock(&lk);
+    return 0;
+}
+
+// Starts playing the track at play position `to` and continues in the play order from there (no reshuffle).
+void audio_play_index(int to) {
+    pthread_mutex_lock(&lk);
+    if (to >= 0 && to < qn && !usb_dac_on) { qi = to; load_pos = 0; load_pending = 1; autoplay_after_load = 1; want_seek = -1; }
+    pthread_cond_signal(&cv);
+    pthread_mutex_unlock(&lk);
+}
+
 static void cmd_play(int p) {
     pthread_mutex_lock(&lk);
     if (qn && !usb_dac_on) { if (load_pending) autoplay_after_load = p; else playing = p && dec_open; }
